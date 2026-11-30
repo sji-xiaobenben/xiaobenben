@@ -57,6 +57,8 @@ export interface HelpDict {
   homeReset: string;
   homeInit: string;
 
+  models: string;
+
   cloud: string;
   bind: string;
   bindKey: string;

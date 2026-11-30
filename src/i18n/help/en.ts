@@ -52,6 +52,7 @@ Collection & upkeep
   xbb verify                  audit: hash-chain integrity of your local ledger
   xbb stats                   database size and recall numbers (read-only, starts nothing)
   xbb doctor [--fix]          data hygiene check: are the retrieval parts all there (--fix rebuilds indexes only)
+  xbb models [status|import|export]  Embedding model: check / import offline / carry out (air-gapped setups)
   xbb version                 version banner + build fingerprint
 
 Interface
@@ -241,6 +242,32 @@ memories are gone while xiaobenben looks perfectly healthy. Confirm you truly do
   xbb home show    what it points at now, and how many memories are in it
   xbb home find    the old database may still be on another drive
   xbb home reset   if the config points somewhere wrong, just drop it`,
+
+  models: `Usage: xbb models <status|import|export> [args]
+
+Inspect and move the local embedding model (bge-small-zh-v1.5-int8, ~24 MB).
+Without it recording and search keep working, just on the lexical path alone.
+
+  xbb models status
+      Three-part check: are the files there, are size and content right, is the .ok marker present.
+      The engine accepts exactly one path: ~/.xiaobenben/models/bge-small-zh-v1.5-int8/
+      **one level more or less will not work**. Put the two files there and you are done —
+      a missing marker is rebuilt from their content automatically.
+
+  xbb models import "<dir>" [--force]
+      Put the model from <dir> in that exact place and write .ok (offline / air-gapped setups).
+      Two layouts are accepted: model_quantized.onnx + tokenizer.json directly in <dir>,
+      or a whole models folder containing a bge-small-zh-v1.5-int8/ subdirectory.
+      Size and sha256 are verified first — damaged files never land.
+      Refuses to overwrite a usable model unless --force is given.
+
+  xbb models export "<dir>"
+      Copy the working model out (marker included) so it can be carried to another machine.
+
+Standard air-gapped procedure:
+  1. online machine: xbb models export "D:\\xb-models"
+  2. copy over, then on the offline machine: xbb models import "D:\\xb-models"
+  3. restart xbb serve and look for the vector-ready line in its log.`,
 
   cloud: `Usage: xbb cloud [on|off|status]
 

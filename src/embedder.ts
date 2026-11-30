@@ -383,13 +383,28 @@ export class Embedder {
   private sep = 0;
   private unk = 0;
   status: "idle" | "loading" | "ready" | "failed" = "idle";
+  /**
+   * 失败原因。**只进 stderr 诊断行，不进检索逻辑** —— 过去这里是空的，
+   * 于是失败只剩一句「向量不可用」，而内网用户看到它无从下手（2026-11-30 真实客服）。
+   * 形如 `ORT_RUNTIME` / `MODEL <reason>` / `LOAD <message>`。
+   */
+  failReason: string | null = null;
+  /** 本次加载用的模型目录（诊断行要报给用户，省得他自己去猜路径） */
+  modelDir: string | null = null;
   private loading: Promise<boolean> | null = null;
+
+  private failedWith(reason: string): false {
+    this.status = "failed";
+    this.failReason = reason;
+    return false;
+  }
 
   /** 加载（幂等；失败置 failed 并返回 false，绝不 throw） */
   load(dir: string = defaultModelDir()): Promise<boolean> {
     if (this.status === "ready") return Promise.resolve(true);
     if (this.status === "loading") return this.loading ?? Promise.resolve(false);
     this.status = "loading";
+    this.modelDir = dir;
     this.loading = (async () => {
       try {
         // 让出一轮事件循环再动手：首启要把内嵌的 ORT 解压出来（同步 IO，约 1 秒、仅一次），
@@ -400,9 +415,12 @@ export class Embedder {
         // 网络下载。先做本地这件意味着进程起来后 ORT 目录立刻可见 —— 装没装对能当场看出来，
         // 而不是「等模型下完再说」。
         const ort = await loadOrt();
-        const ok = await ensureModel(BGE_MANIFEST, dir);
-        if (!ok) { this.status = "failed"; return false; }
-        if (!ort) { this.status = "failed"; return false; }
+        // ⚠️ 这里曾经写成 `const ok = await ensureModel(...); if (!ok)` —— ensureModel 返回的是
+        // **结果对象**（`{status:"failed",reason}`），对象永远为真，那句判断是死代码，把一个
+        // 能自解释的 reason 全吞了。判 status，别判真值。
+        const m = await ensureModel(BGE_MANIFEST, dir);
+        if (m.status === "failed") return this.failedWith(`MODEL ${m.reason}`);
+        if (!ort) return this.failedWith("ORT_RUNTIME");
         this.ort = ort;
         this.session = await ort.InferenceSession.create(join(dir, "model_quantized.onnx"), {
           executionProviders: ["cpu"],
@@ -415,9 +433,8 @@ export class Embedder {
         this.unk = this.vocab["[UNK]"]!;
         this.status = "ready";
         return true;
-      } catch {
-        this.status = "failed";
-        return false;
+      } catch (e) {
+        return this.failedWith(`LOAD ${e instanceof Error ? e.message : String(e)}`);
       }
     })();
     return this.loading;
@@ -489,7 +506,18 @@ export function warmupEmbedder(onReady?: () => void): void {
     if (ok) {
       process.stderr.write(`[xbb] 向量就绪: ${VEC_MODEL} (${EMBED_DIM}d)\n`);
       try { onReady?.(); } catch { /* 回调自己的问题不该污染加载结果 */ }
-    } else process.stderr.write(`[xbb] 向量不可用，纯词法检索（双降级）\n`);
+    } else {
+      // 日志是给**用户看现场**的，一句「向量不可用」等于什么都没说：
+      // 运行时（ORT）挂了和模型文件缺失是两套完全不同的修法，而内网用户还多一层
+      // 「我明明把模型拷进来了」。所以原因、期望路径、下一步命令三样都要给。
+      process.stderr.write(`[xbb] 向量不可用，纯词法检索（双降级）\n`);
+      const why = embedder.failReason ?? "UNKNOWN";
+      if (why === "ORT_RUNTIME") process.stderr.write(`[xbb]   原因：向量运行时（onnxruntime）没加载起来，与模型文件无关\n`);
+      else if (why.startsWith("MODEL ")) process.stderr.write(`[xbb]   原因：模型${why.slice(6)}\n`);
+      else process.stderr.write(`[xbb]   原因：${why.slice(5)}\n`);
+      process.stderr.write(`[xbb]   模型目录：${embedder.modelDir ?? defaultModelDir()}\n`);
+      process.stderr.write(`[xbb]   排查：xbb models status（内网/离线部署看这里）\n`);
+    }
   });
 }
 

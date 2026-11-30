@@ -48,6 +48,7 @@ ${dataLocation}
   xbb verify                  审计自检：个人库哈希链完整性
   xbb stats                   库规模与召回情况（只读，不起服务）
   xbb doctor [--fix]          数据卫生体检：检索零件缺没缺（--fix 只重建索引）
+  xbb models [status|import|export]  向量模型：体检 / 离线导入 / 打包带走（内网部署看这个）
   xbb version                 版本横幅 + 构建指纹
 
 界面
@@ -220,6 +221,31 @@ npx 那行必须带 -y：首次会问「Ok to proceed?」，MCP stdio 下没人�
   xbb home show    看现在指向哪、库里有多少条
   xbb home find    旧库可能还在别的盘上
   xbb home reset   配置指错了，撤掉即可回到默认位置`,
+
+  models: `用法: xbb models <status|import|export> [参数]
+
+本地向量模型（bge-small-zh-v1.5-int8，约 24 MB）的体检与搬运。
+没有它不影响记录与检索，只是退化成纯词法 —— 搜得到，但不够懂你。
+
+  xbb models status
+      三段体检：文件在不在、尺寸与内容对不对、.ok 校验标记有没有。
+      引擎只认这个路径：~/.xiaobenben/models/bge-small-zh-v1.5-int8/
+      **多一层少一层都不行**。两个文件放对了就够，标记缺了会按内容自动补。
+
+  xbb models import "<目录>" [--force]
+      把 <目录> 里的模型摆到上面的位置并写入 .ok（内网/离线部署用这个）。
+      两种来源都认：目录里直接是 model_quantized.onnx + tokenizer.json，
+      或者是含 bge-small-zh-v1.5-int8/ 子目录的整个 models 文件夹。
+      先校验尺寸与 sha256，通过才落盘 —— 传坏的文件进不去。
+      目标已可用时拒绝覆盖，加 --force 才动。
+
+  xbb models export "<目录>"
+      把当前可用的模型整份拷出去（含 .ok），供拷进内网。
+
+内网/离线部署标准动作：
+  1. 联网机器: xbb models export "D:\\xb-models"
+  2. 拷 U 盘 → 内网机器: xbb models import "D:\\xb-models"
+  3. 重启 xbb serve，日志出现「向量就绪」即成功。`,
 
   cloud: `用法: xbb cloud [on|off|status]
 

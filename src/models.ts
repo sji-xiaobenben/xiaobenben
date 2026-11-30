@@ -110,6 +110,17 @@ export async function ensureModel(
       }
     }
 
+    // ③.5 文件齐、尺寸对，但**没有凭据**（或凭据是旧版/损坏的）—— 深度校验通过就当场认领。
+    //
+    // 为什么必须有这一步（2026-11-30 真实客服）：用户内网部署时手工把两个模型文件拷进目录，
+    // 不会有 `.ok` —— 而缺一个标记就去联网，内网必然失败，最后静默降级成纯词法检索，
+    // 用户只感到「搜索变笨了」。让一个校验标记成为可用前提，是把我们自己的实现细节
+    // 变成用户的负担。sha256 只在这次冷路径上算（约百毫秒），复用了下载时的那把尺子：
+    // 内容对得上，就是同一份模型，认领它没有任何风险。
+    if (filesIntact(dir, manifest) && (await claimByContent(dir, manifest))) {
+      return { status: "cached", dir };
+    }
+
     // ④ 全新下载到 staging，全部校验通过再原子 rename
     const bytes = await downloadAll(manifest, dir, doFetch, timeoutMs);
     return { status: "downloaded", dir, bytes };
@@ -139,6 +150,22 @@ function filesIntact(dir: string, manifest: ModelManifest): boolean {
       const p = join(dir, f.name);
       return existsSync(p) && statSync(p).size === f.size;
     });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 逐文件 sha256 与清单比对；全过才补写 `.ok`（= 认领这份模型）。
+ * 任一不符返回 false，交给下载路径 —— 内容不对的文件不能因为「尺寸碰巧一样」被放行。
+ */
+async function claimByContent(dir: string, manifest: ModelManifest): Promise<boolean> {
+  try {
+    for (const f of manifest.files) {
+      if ((await sha256File(join(dir, f.name))) !== f.sha256) return false;
+    }
+    writeFileSync(join(dir, OK_MARKER), JSON.stringify(manifest));
+    return true;
   } catch {
     return false;
   }

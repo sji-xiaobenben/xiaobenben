@@ -465,6 +465,30 @@ export interface Dict {
       unknownSub: (sub: string) => string;
     };
 
+    /**
+     * `xbb models` —— 模型资产的体检与离线搬运。
+     *
+     * 这套话术的唯一读者是**内网/离线部署的人**，他看到的现象往往只是「搜索好像不准了」，
+     * 所以每一条都得回答「现在是什么状态、下一步敲什么」，不能只说「不可用」。
+     */
+    models: {
+      usage: string[];
+      unknownSub: (sub: string) => string;
+      status: (f: ModelsStatusFields) => string[];
+      importOk: (f: ModelsImportFields) => string[];
+      exportOk: (f: ModelsExportFields) => string[];
+      err: {
+        srcMissing: (path: string) => string;
+        fileMissing: (name: string, path: string) => string;
+        sizeMismatch: (name: string, got: string, want: string) => string;
+        shaMismatch: (name: string) => string;
+        exists: (dir: string) => string;
+        writeFailed: (msg: string) => string;
+        modelMissing: (path: string) => string;
+        destExists: (path: string) => string;
+      };
+    };
+
     stop: {
       none: string;
       found: (list: string, n: number) => string;
@@ -539,6 +563,37 @@ export interface DbGateMissingFields {
   source: string;
   configPath: string;
   legacyDbPath: string;
+}
+
+/** `xbb models status` 的现场快照（判定已经做完，字典只负责措辞） */
+export interface ModelsStatusFields {
+  dir: string;
+  exists: boolean;
+  files: Array<{ name: string; present: boolean; size: number; want: number; sizeOk: boolean; shaOk: boolean | null }>;
+  marker: "absent" | "ok" | "corrupt" | "stale";
+  ready: boolean;
+  /**
+   * 一句话诊断码，由代码判定、字典措辞：
+   * - ready    文件齐、内容对、标记也在
+   * - claim    文件齐、内容对，只是标记缺失/损坏/过期 —— 仍可用，引擎会自己补
+   * - missing  目录或文件不在（最常见：内网用户解压到了上一层）
+   * - size     尺寸不符（传坏或下错模型）
+   * - sha      尺寸对但内容不符（传坏了，运行时会崩）
+   */
+  hint: "ready" | "claim" | "missing" | "size" | "sha";
+}
+
+export interface ModelsImportFields {
+  dir: string;
+  from: string;
+  layout: "flat" | "nested";
+  mb: string;
+  overwritten: boolean;
+}
+
+export interface ModelsExportFields {
+  to: string;
+  mb: string;
 }
 
 /** 绑定成功后要展示的一组字段（两种语言的标签名与行序都不同） */

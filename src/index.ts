@@ -1237,6 +1237,102 @@ if (cmd === "serve") {
 
   console.error(dict().cmd.home.unknownSub(sub));
   process.exit(1);
+} else if (cmd === "models") {
+  // ── 模型资产：体检 / 离线导入 / 打包带走 ─────────────────────────────
+  // 起因（2026-11-30 真实客服）：内网部署的用户把模型文件解压到 `models/` 根下，
+  // 而引擎只认 `models/bge-small-zh-v1.5-int8/` 且必须有 `.ok` —— 三样缺一就静默降级纯词法，
+  // 用户只感到「搜索变笨了」。让用户背路径规则不合理，所以给命令。
+  const c = dict().cmd.models;
+  const sub = args[1] ?? "status";
+  const mb = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
+  const { resolve } = await import("node:path");
+
+  if (sub === "help") {
+    console.log(helpText("models"));
+    process.exit(0);
+  }
+
+  if (sub === "status") {
+    const { inspectModels } = await import("./models-cli");
+    const ins = await inspectModels();
+    // 判定顺序即优先级：能跑优先；其次「尺寸对但内容坏」比「缺文件」更隐蔽，先说它。
+    // `ready` 已经不要求标记齐（引擎会按内容认领），所以这里再分一层 claim：
+    // 文件内容都对、只是缺标记 —— 明确告诉用户「它能用，别去管那个标记」。
+    const hint = ins.ready
+      ? ins.marker === "ok"
+        ? "ready"
+        : "claim"
+      : ins.files.some((f) => f.shaOk === false)
+        ? "sha"
+        : ins.files.some((f) => f.present && !f.sizeOk)
+          ? "size"
+          : "missing";
+    for (const l of c.status({
+      dir: ins.dir,
+      exists: ins.exists,
+      files: ins.files.map((f) => ({
+        name: f.name,
+        present: f.present,
+        size: f.size,
+        want: f.want,
+        sizeOk: f.sizeOk,
+        shaOk: f.shaOk,
+      })),
+      marker: ins.marker,
+      ready: ins.ready,
+      hint,
+    })) console.log(l);
+    process.exit(ins.ready ? 0 : 1);
+  }
+
+  if (sub === "import") {
+    // 取第一个不以 `-` 开头的参数当路径：`import --force "<dir>"` 与 `import "<dir>" --force`
+    // 都应该能用（命令行习惯因人而异，不该靠顺序惩罚用户）
+    const src = args.slice(2).find((a) => !a.startsWith("-"));
+    if (!src) {
+      for (const l of c.usage) console.error(l);
+      process.exit(2);
+    }
+    const { importModels } = await import("./models-cli");
+    const r = await importModels(resolve(src), { force: args.includes("--force") });
+    if (r.ok) {
+      for (const l of c.importOk({ dir: r.dir, from: r.from, layout: r.layout, mb: mb(r.bytes), overwritten: r.overwritten })) console.log(l);
+      process.exit(0);
+    }
+    // 失败一律说清「哪一步、哪个文件、差多少」—— 内网用户没法自己猜
+    const msg =
+      r.code === "src-missing" ? c.err.srcMissing(r.path ?? src)
+      : r.code === "file-missing" ? c.err.fileMissing(r.name ?? "?", r.path ?? src)
+      : r.code === "size-mismatch" ? c.err.sizeMismatch(r.name ?? "?", String(r.got ?? 0), String(r.want ?? 0))
+      : r.code === "sha-mismatch" ? c.err.shaMismatch(r.name ?? "?")
+      : r.code === "exists" ? c.err.exists(r.path ?? "")
+      : c.err.writeFailed(r.detail ?? "");
+    console.error(msg);
+    process.exit(1);
+  }
+
+  if (sub === "export") {
+    const to = args.slice(2).find((a) => !a.startsWith("-"));
+    if (!to) {
+      for (const l of c.usage) console.error(l);
+      process.exit(2);
+    }
+    const { exportModels } = await import("./models-cli");
+    const r = exportModels(resolve(to));
+    if (r.ok) {
+      for (const l of c.exportOk({ to: r.to, mb: mb(r.bytes) })) console.log(l);
+      process.exit(0);
+    }
+    const msg =
+      r.code === "model-missing" ? c.err.modelMissing(r.path ?? "")
+      : r.code === "dest-exists" ? c.err.destExists(r.path ?? to)
+      : c.err.writeFailed(r.detail ?? "");
+    console.error(msg);
+    process.exit(1);
+  }
+
+  console.error(c.unknownSub(sub));
+  process.exit(2);
 } else if (cmd === "stop") {
   // 没有这条命令时，`serve --detach` 在托盘没开的情况下只能去任务管理器里杀（2026-11-04 用户反馈）。
   const H = await import("./home");

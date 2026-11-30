@@ -628,6 +628,70 @@ export const en: Dict = {
       unknownSub: (sub) => `Unknown subcommand: ${sub} (available: show / set / move / find / init / reset)`,
     },
 
+    models: {
+      usage: [
+        "Usage:",
+        "  xbb models status                  Check the files, the marker, and whether it works",
+        "  xbb models import <dir> [--force]  Put model files where the engine expects them (offline / air-gapped)",
+        "  xbb models export <dir>            Copy the working model out so it can be carried to another machine",
+        "",
+        "No model still works — recording and search keep running on the lexical path alone.",
+      ],
+      unknownSub: (sub) => `Unknown subcommand: ${sub} (available: status / import / export)`,
+      status: (f) => {
+        const size = (n: number) => `${(n / 1048576).toFixed(1)} MB / ${n} bytes`;
+        const lines = [`Model directory: ${f.dir}`];
+        for (const file of f.files) {
+          if (!file.present) lines.push(`  ✗ ${file.name} missing (expected ${size(file.want)})`);
+          else if (!file.sizeOk) lines.push(`  ✗ ${file.name} is ${size(file.size)}, expected ${size(file.want)}`);
+          else if (file.shaOk === false) lines.push(`  ⚠️  ${file.name} size matches but content differs — likely damaged in transit`);
+          else lines.push(`  ✓ ${file.name} (${size(file.size)})`);
+        }
+        lines.push(
+          f.marker === "ok"
+            ? "  ✓ .ok marker present"
+            : f.marker === "absent"
+              ? "  · .ok marker absent (harmless — it is rebuilt from the files on next start)"
+              : f.marker === "corrupt"
+                ? "  · .ok marker unreadable, it will be rebuilt from the files (a common cause: saved as UTF-8 with BOM)"
+                : "  · .ok holds an outdated manifest, it will be rebuilt from the files",
+        );
+        const hint = {
+          ready: "Status: ✅ Ready — vector search works and will not touch the network",
+          claim: "Status: ✅ Ready — the files check out; a missing marker is filled in automatically on next start",
+          missing: "Status: ❌ Not usable — files incomplete, semantic channel off (lexical search only)",
+          size: "Status: ❌ Not usable — wrong file size, likely a damaged or wrong model",
+          sha: "Status: ⚠️  Loads, but the content was altered — import a clean copy",
+        }[f.hint];
+        lines.push(hint);
+        if (f.hint === "missing" || f.hint === "size") {
+          lines.push("  Next: put model_quantized.onnx and tokenizer.json in one folder, then run");
+          lines.push('        xbb models import "<that folder>"');
+        }
+        return lines;
+      },
+      importOk: (f) => [
+        `✅ Model in place: ${f.dir}`,
+        `   Source: ${f.from} (${f.layout === "nested" ? "whole directory" : "flat files"}) · ${f.mb} · marker written`,
+        ...(f.overwritten ? ["   The previous model directory was replaced."] : []),
+        "   Next: restart xbb serve — look for the vector-ready line in its log; no network needed from here on.",
+      ],
+      exportOk: (f) => [
+        `✅ Exported to ${f.to} (${f.mb}, marker included)`,
+        `   Copy that folder to the offline machine and run: xbb models import "<that folder>"`,
+      ],
+      err: {
+        srcMissing: (path) => `Source directory does not exist: ${path}`,
+        fileMissing: (name, path) => `No ${name} in ${path} — both model files (model_quantized.onnx, tokenizer.json) must sit in the same folder`,
+        sizeMismatch: (name, got, want) => `${name} is ${got} bytes, expected ${want} — usually an incomplete download or a non-int8 model`,
+        shaMismatch: (name) => `${name} does not match the official content (damaged in transit or modified) — fetch a fresh copy`,
+        exists: (dir) => `The model is already usable: ${dir} (add --force to overwrite anyway)`,
+        writeFailed: (msg) => `Write failed: ${msg}`,
+        modelMissing: (path) => `Nothing to export at ${path} — run xbb serve online once so it downloads the model`,
+        destExists: (path) => `Target directory is not empty: ${path} — pick an empty one`,
+      },
+    },
+
     stop: {
       none: "No xbb processes are running.",
       found: (list, n) => `Found ${n} xbb process${n === 1 ? "" : "es"}: ${list}`,

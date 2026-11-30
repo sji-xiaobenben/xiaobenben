@@ -598,6 +598,72 @@ export const zh: Dict = {
       unknownSub: (sub) => `未知子命令: ${sub}（可用: show / set / move / find / init / reset）`,
     },
 
+    models: {
+      usage: [
+        "用法:",
+        "  xbb models status                  体检：文件在不在、标记有没有、能不能用",
+        "  xbb models import <目录> [--force]  把模型文件摆到引擎认的位置（内网/离线用这个）",
+        "  xbb models export <目录>            把当前可用的模型整份拷出去（供拷进内网）",
+        "",
+        "没有模型不影响记录与检索，只是退化成纯词法 —— 搜得到，但不够懂你。",
+      ],
+      unknownSub: (sub) => `未知子命令: ${sub}（可用: status / import / export）`,
+      // 判定已经在代码里做完，这里只负责说人话。每一条都要回答「现在什么样、下一步做什么」，
+      // 因为这套话术的读者是内网部署的人 —— 他看到的往往只有「搜索好像不准了」。
+      status: (f) => {
+        const size = (n: number) => `${(n / 1048576).toFixed(1)} MB / ${n} 字节`;
+        const lines = [`模型目录: ${f.dir}`];
+        for (const file of f.files) {
+          if (!file.present) lines.push(`  ✗ ${file.name} 缺失（应有 ${size(file.want)}）`);
+          else if (!file.sizeOk) lines.push(`  ✗ ${file.name} 只有 ${size(file.size)}，应该是 ${size(file.want)}`);
+          else if (file.shaOk === false) lines.push(`  ⚠️  ${file.name} 大小对但内容不符 —— 多半是传输时坏了`);
+          else lines.push(`  ✓ ${file.name}（${size(file.size)}）`);
+        }
+        lines.push(
+          f.marker === "ok"
+            ? "  ✓ .ok 校验标记就位"
+            : f.marker === "absent"
+              ? "  · .ok 校验标记不在（不影响使用，下次启动会按文件内容自动补上）"
+              : f.marker === "corrupt"
+                ? "  · .ok 校验标记损坏，会按文件内容重新生成（常见成因：另存为 UTF-8 时带了 BOM）"
+                : "  · .ok 是旧版清单，会按文件内容重新生成",
+        );
+        const hint = {
+          ready: "状态: ✅ 可用 —— 向量检索正常，不会为模型再联网",
+          claim: "状态: ✅ 可用 —— 模型会对得上；标记缺了没关系，下次启动会自动补上",
+          missing: "状态: ❌ 不可用 —— 文件不全，向量通道关闭（当前只用纯词法检索）",
+          size: "状态: ❌ 不可用 —— 文件尺寸不对，多半是传坏了或下错了模型",
+          sha: "状态: ⚠️  能加载但内容被动过 —— 建议重新导入一份干净的",
+        }[f.hint];
+        lines.push(hint);
+        if (f.hint === "missing" || f.hint === "size") {
+          lines.push('  下一步: 把 model_quantized.onnx 与 tokenizer.json 放进同一个文件夹，然后跑');
+          lines.push('          xbb models import "<那个文件夹>"');
+        }
+        return lines;
+      },
+      importOk: (f) => [
+        `✅ 模型已就位: ${f.dir}`,
+        `   来源: ${f.from}（${f.layout === "nested" ? "整目录搬运" : "文件平铺"}）· ${f.mb} · 校验标记已写入`,
+        ...(f.overwritten ? ["   原有模型目录已被替换。"] : []),
+        "   下一步: 重启 xbb serve —— 日志出现「向量就绪」即生效，不再需要联网。",
+      ],
+      exportOk: (f) => [
+        `✅ 已导出到 ${f.to}（${f.mb}，含校验标记）`,
+        `   把这整个文件夹拷进内网，在那台机器上跑 xbb models import "<该文件夹>"`,
+      ],
+      err: {
+        srcMissing: (path) => `源目录不存在: ${path}`,
+        fileMissing: (name, path) => `${path} 里没有 ${name} —— 两个模型文件（model_quantized.onnx、tokenizer.json）必须在同一个文件夹`,
+        sizeMismatch: (name, got, want) => `${name} 只有 ${got} 字节，应该是 ${want} 字节 —— 多半是下载不完整，或者不是 int8 量化版`,
+        shaMismatch: (name) => `${name} 的内容与官方不一致（传输损坏或被改过）—— 请重新获取一份`,
+        exists: (dir) => `模型已经可用: ${dir}（确实要覆盖请加 --force）`,
+        writeFailed: (msg) => `写入失败: ${msg}`,
+        modelMissing: (path) => `${path} 里没有可导出的模型 —— 先联网跑一次 xbb serve 让它下载`,
+        destExists: (path) => `目标目录非空: ${path} —— 换一个空目录或新路径`,
+      },
+    },
+
     stop: {
       none: "没有在跑的 xbb 进程。",
       found: (list, n) => `发现 ${n} 个 xbb 进程：${list}`,

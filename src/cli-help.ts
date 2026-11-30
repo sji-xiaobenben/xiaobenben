@@ -80,6 +80,8 @@ export function helpText(cmd: string, sub?: string): string {
       return h.version;
     case "home":
       return homeHelp(sub);
+    case "models":
+      return h.models;
     default:
       return h.overview;
   }

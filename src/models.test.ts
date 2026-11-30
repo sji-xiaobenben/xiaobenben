@@ -7,7 +7,7 @@
  * ttlMs:-1 = 确定性过期（age>=0 恒 > -1），避开同毫秒竞态（uuidv7 那课）。
  */
 import { describe, test, expect, afterAll } from "bun:test";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { parseManifest, sha256File, ensureModel, type ModelManifest } from "./models";
@@ -118,13 +118,40 @@ describe("ensureModel", () => {
     expect(Buffer.from(readFileSync(join(dir, "weights.bin")))).toEqual(CONTENT);
   });
 
-  test(".ok 损坏：自愈重下", async () => {
+  test(".ok 损坏但文件内容完好：按内容认领，不重下", async () => {
     const dir = caseDir("fresh");
     writeFileSync(join(dir, ".ok"), "not-json-at-all");
+    const f0 = fileHits;
+    const r = await ensureModel(`http://127.0.0.1:${server.port}/manifest`, dir, { ttlMs: -1 });
+    // 标记只是个凭据，内容对得上就是同一份模型 —— 为它重下 24MB 毫无意义
+    expect(r.status).toBe("cached");
+    expect(fileHits).toBe(f0);
+    // 认领会补写凭据，下一次启动走 ① 的快路径
+    expect(JSON.parse(readFileSync(join(dir, ".ok"), "utf8")).version).toBe("v1");
+  });
+
+  test(".ok 缺失（手工拷入模型）：文件对就认领，绝不联网", async () => {
+    // 2026-11-30 真实客服：内网用户把两个模型文件拷进目录，没有 .ok，
+    // 引擎就去联网下载、失败、静默降级成纯词法 —— 用户只感到「搜索变笨了」。
+    const dir = caseDir("handcopied");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "weights.bin"), CONTENT);
+    const m0 = manifestHits, f0 = fileHits;
+    const r = await ensureModel(`http://127.0.0.1:${server.port}/manifest`, dir, { ttlMs: -1 });
+    expect(r.status).toBe("cached");
+    expect(f0).toBe(fileHits);
+    expect(existsSync(join(dir, ".ok"))).toBe(true);
+    void m0;
+  });
+
+  test(".ok 损坏且文件也坏了：仍然重下修复（认领不是无条件放行）", async () => {
+    const dir = caseDir("fresh");
+    writeFileSync(join(dir, ".ok"), "not-json-at-all");
+    writeFileSync(join(dir, "weights.bin"), Buffer.from("tampered".repeat(30))); // 同量级不同内容
     const r = await ensureModel(`http://127.0.0.1:${server.port}/manifest`, dir, { ttlMs: -1 });
     expect(r.status).toBe("downloaded");
-    const ok = JSON.parse(readFileSync(join(dir, ".ok"), "utf8"));
-    expect(ok.version).toBe("v1");
+    expect(Buffer.from(readFileSync(join(dir, "weights.bin")))).toEqual(CONTENT);
+    expect(JSON.parse(readFileSync(join(dir, ".ok"), "utf8")).version).toBe("v1");
   });
 
   test("TTL 内信任 .ok（旧版本快照也 cached）——零请求契约的已知取舍", async () => {
