@@ -546,6 +546,14 @@ export interface Dict {
     verify: string;
     report: string;
     update: string;
+    /**
+     * 重启常驻服务。
+     *
+     * 存在的理由：改完库位置 / 模型 / 配置之后，**只有重启服务才生效**，而在此之前用户
+     * 只能去任务管理器里找进程杀（Windows 上连控制台都没有）—— 托盘菜单里那几项
+     * 「切换后需重启」的提示，说得出却做不到，等于把用户推回命令行。
+     */
+    restart: string;
     /** 标题直接写现状，不写"点此开启/关闭"（用户不必先猜状态） */
     autostart: (on: boolean) => string;
     exit: string;

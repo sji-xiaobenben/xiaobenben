@@ -61,6 +61,16 @@ export const adminEn: AdminDict = {
     btnSave: "Save",
     purgeTypeWord: "delete all memories",
     langSwitchAria: "Interface language",
+    homeMoveTitle: "Move the memory database to another drive",
+    homeMoveWhy:
+      "The database holds every memory, and moving it has to happen while the service is stopped — copying while it is being written can produce half a database. Run the three commands below in order: the third brings the service back, and the new path appears on this line.",
+    homeMoveStepStop: "1. Stop the service (the tray icon disappears — that is expected)",
+    homeMoveStepMove: "2. Move it (replace D:\\xbb-data with the folder you want)",
+    homeMoveStepStart: "3. Start the service again",
+    homeMoveCopy: "Copy the three commands",
+    homeMoveNoCmd:
+      "If the terminal says xbb is not found, replace the leading xbb in each command with npx -y xiaobenben.",
+    homeMoveClose: "Close",
   },
 
   api: {
@@ -151,10 +161,22 @@ export const adminEn: AdminDict = {
     homeConfigBody: "Config content",
     homeNotDownloaded: " (not downloaded yet)",
     homeMoveHint:
-      'To move it, use the command line: <code>xbb home move "D:\\xbb-data"</code>' +
+      'To move it, use the command line (**stop the service first** — a running service holds the file): <code>xbb stop</code> → ' +
+      '<code>xbb home move "D:\\xbb-data"</code> → <code>xbb start</code>' +
       " — copies, verifies (integrity plus row-by-row counts), and only then switches the config." +
       " If verification fails nothing is switched and the original DB stays untouched.",
     homeOpenFailed: "Could not open the folder",
+    homeMoveBtn: "Change location",
+    homeMoveTitle: "Move the memory database to another drive",
+    homeMoveWhy:
+      "The database holds every memory, and moving it has to happen while the service is stopped — copying while it is being written can produce half a database. Run the three commands below in order: the third brings the service back, and the new path appears on this line.",
+    homeMoveStepStop: "1. Stop the service (the tray icon disappears — that is expected)",
+    homeMoveStepMove: "2. Move it (replace D:\\xbb-data with the folder you want)",
+    homeMoveStepStart: "3. Start the service again",
+    homeMoveCopy: "Copy the three commands",
+    homeMoveCopied: "Copied — paste into a terminal and run line by line",
+    homeMoveNoCmd: "If the terminal says xbb is not found, replace the leading xbb in each command with npx -y xiaobenben.",
+    homeMoveClose: "Close",
 
     ledgerNoteNoDb: "No database yet — it is created on the first write. This is not a failure.",
     ledgerNoteUnreadable: "The ledger cannot be read (older database or missing columns). Normal use is unaffected.",

@@ -82,6 +82,23 @@ if (cmd === "serve") {
   const port = Number(process.env.PORT) || 17630; // PORT 仅冒烟覆盖用，默认固定 17630
   const headless = args.includes("--headless"); // CI/无显示环境
   /**
+   * `--handover`：重启交接，**只有托盘「重新启动」会带它**（不在帮助里）。
+   *
+   * 为什么不能在老进程里"先退出再拉起"：退出之后没有谁还能回来拉第二下，
+   * 服务就停在那儿了。所以顺序必须是**先起新人、再走人** —— 而新人面对的
+   * 是一个还占着端口的旧进程，只能自己等。等不到就不启动（宁可不重启，
+   * 也不能让两个进程抢端口，更不能让用户的服务静默消失）。
+   */
+  if (args.includes("--handover")) {
+    const { waitPortFree } = await import("./autostart");
+    if (!(await waitPortFree(port))) {
+      console.error(
+        `[xbb] 重启交接失败：${port} 端口 20 秒内未释放（旧进程还在跑）。本次不接管，请重试。`,
+      );
+      process.exit(5);
+    }
+  }
+  /**
    * 管理页开不开，**唯一判定在 boot-open.ts**，这里只负责把三个输入交过去。
    *
    * · `--no-open`：调用方要求安静（如 `xbb start` 已用通知代替、脚本后台跑）
@@ -326,12 +343,53 @@ if (cmd === "serve") {
       await rebuildTray();
     };
 
+    /**
+     * 托盘「重新启动」：**先起新人、再走人**，顺序不能反。
+     *
+     * 反过来的写法（先 exit 再 spawn）根本没有执行第二下的机会 —— 服务会停在那儿，
+     * 用户以为重启变成了关停。所以新人先被拉起来，它自己带 `--handover` 等端口释放。
+     *
+     * 新人起不来的情况**不能退出**：此刻服务还是好的，退掉等于用"重置"换掉"运行中"，
+     * 比不重启更糟。只打一行警告，让用户知道没成。
+     */
+    const restartServe = async () => {
+      const { spawnDetachedServe, isPidAlive } = await import("./autostart");
+      let pid: number | null = null;
+      try {
+        pid = await spawnDetachedServe(["serve", "--handover"]);
+        console.log(`[xbb] 重新启动：新进程 PID ${pid ?? "?"} 已拉起，本进程退出后由它接管`);
+      } catch (e) {
+        console.warn(
+          "[xbb] 重新启动失败，服务继续运行：",
+          e instanceof Error ? e.message : e,
+        );
+        return;
+      }
+      /**
+       * spawn 成功 ≠ 新进程能活。参数写错、库损坏、运行时崩 —— 都是在进程起来的最初
+       * 几百毫秒里抛出来的，而那时**旧进程是唯一还能把服务撑住的那个**。
+       * 所以退出前先看一眼：它要是已经没了，本次重启作废，宁可不重启。
+       */
+      await new Promise((r) => setTimeout(r, 800));
+      if (pid !== null && !isPidAlive(pid)) {
+        console.warn(
+          `[xbb] 新进程（PID ${pid}）起来后立刻退出了，本次不重启 —— 服务继续由本进程提供。\n` +
+            "      详情见 serve.log（托盘 → 导出诊断报告 里也有路径）。",
+        );
+        return;
+      }
+      console.log("[xbb] 托盘已收起，常驻服务交棒中 —— 管理页会在几秒内重新可访问");
+      tray?.dispose();
+      process.exit(0);
+    };
+
     const wireTray = () => {
       if (!tray) return; // 托盘不可用（无显示环境 / 资产异常）⇒ 静默降级，服务照常收发记忆
       tray.onOpenWindow(() => openInBrowser(url));
       tray.onVerify(verifyAndReport);
       tray.onExportDiag(() => void exportDiag());
       tray.onCheckUpdate(() => void updater.checkAndApply(true));
+      tray.onRestart(() => void restartServe());
       tray.onSwitchCloud(() => void switchMode(true));
       tray.onSwitchLocal(() => void switchMode(false));
       tray.onBindKey(() => openInBrowser(cloudUrl));

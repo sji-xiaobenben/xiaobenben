@@ -49,6 +49,14 @@ export interface TrayHandle {
   onVerify(cb: () => void): void;
   onExportDiag(cb: () => void): void;
   onCheckUpdate(cb: () => void): void;
+  /**
+   * 重启常驻服务。
+   *
+   * 为什么必须有：菜单里那几项（切模式、开自启后的新形态）都写着「需重启才生效」，
+   * 而在此之前用户唯一的手段是任务管理器 —— Windows 上这个服务连窗口都没有，
+   * 用户根本找不到它。提示说得出、路却给不出，等于把用户逼回命令行。
+   */
+  onRestart(cb: () => void): void;
   /** 切到云端模式（软启用：保留密钥）。无配置时由调用方引导去「填写云端密钥」。 */
   onSwitchCloud(cb: () => void): void;
   /** 切到本地模式（**软关**：只置 enabled=false，密钥留在盘上随时切回）。 */
@@ -74,6 +82,7 @@ export type TrayAction =
   | "verify"
   | "report"
   | "update"
+  | "restart"
   | "exit"
   | "to-cloud"
   | "to-local"
@@ -153,6 +162,8 @@ const TRAY_ENTRIES: TrayEntry[] = [
   { kind: "verify", title: () => dict().tray.verify, enabled: () => true },
   { kind: "report", title: () => dict().tray.report, enabled: () => true },
   { kind: "update", title: () => dict().tray.update, enabled: () => true },
+  // 重启放在运维动作这一组：它和「检查更新」一样，是「配置改完了要让它生效」的出口。
+  { kind: "restart", title: () => dict().tray.restart, enabled: () => true },
   {
     // 既然默认就开着，用户必须能在**看得见的地方**关掉 —— 否则"默认开启"就成了偷装。
     // 标题直接写现状（每次现读系统），不写"点此开启/关闭"那种要用户先猜状态的说法。
@@ -296,6 +307,7 @@ export async function startTray(state: TrayState = TRAY_STATE_LOCAL): Promise<Tr
       onVerify: (cb) => bind("verify", cb),
       onExportDiag: (cb) => bind("report", cb),
       onCheckUpdate: (cb) => bind("update", cb),
+      onRestart: (cb) => bind("restart", cb),
       onSwitchCloud: (cb) => bind("to-cloud", cb),
       onSwitchLocal: (cb) => bind("to-local", cb),
       onBindKey: (cb) => bind("bind-key", cb),

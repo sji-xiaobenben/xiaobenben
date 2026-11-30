@@ -751,6 +751,7 @@ export const en: Dict = {
     verify: "Verify hash chain",
     report: "Export diagnostics",
     update: "Check for updates",
+    restart: "Restart",
     autostart: (on) => `Start at login: ${on ? "on" : "off"}`,
     exit: "Exit",
     tipCloud: (org) => `xiaobenben · cloud mode · ${org}`,

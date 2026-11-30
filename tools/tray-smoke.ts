@@ -118,8 +118,8 @@ async function main() {
     "__id 严格 1..N 且与数组下标对齐（点击回包靠 __id 派发，错位即点错功能）",
   );
   ok(
-    TRAY_ACTIONS.length === 9 && [...ids.keys()].length === 9,
-    `9 个动作全部有落点（打开/校验/报告/更新/自启/退出 + 切云端/切本地/填密钥），实际 ${TRAY_ACTIONS.length}`,
+    TRAY_ACTIONS.length === 10 && [...ids.keys()].length === 10,
+    `10 个动作全部有落点（打开/校验/报告/更新/重启/自启/退出 + 切云端/切本地/填密钥），实际 ${TRAY_ACTIONS.length}`,
   );
   ok(
     TRAY_ACTIONS.every((a) => (ids.get(a) ?? 0) >= 1 && (ids.get(a) ?? 0) <= menu.items.length),
@@ -148,6 +148,17 @@ async function main() {
   ok(at(TRAY_STATE_LOCAL, "to-cloud").enabled === true, "本地模式下「切换到云端模式」可点");
   ok(at(CLOUD_ON, "to-local").enabled === true, "云端模式下「切换到本地模式」可点");
   ok(at(CLOUD_ON, "to-cloud").enabled === false, "云端模式下「切换到云端模式」是灰的");
+
+  // 「重新启动」是改完配置（库位置 / 模型 / 模式）之后唯一的生效出口。
+  // 两条都不能少：**任何时候都可点**（不随模式灰掉），且 **绝不能和「退出」同 id**
+  // —— 那会让「我想重启」变成「我把服务关了」，是本菜单里代价最高的错位。
+  ok(at(TRAY_STATE_LOCAL, "restart").enabled === true, "「重新启动」在本地模式下可点");
+  ok(at(CLOUD_ON, "restart").enabled === true, "「重新启动」在云端模式下也可点（不受模式影响）");
+  ok(at(TRAY_STATE_LOCAL, "restart").title === "重新启动", "「重新启动」文案");
+  ok(
+    ids.get("restart") !== ids.get("exit") && (ids.get("restart") ?? 0) < (ids.get("exit") ?? 0),
+    "「重新启动」与「退出」是两项，且重启排在退出之前（退出仍是最后一项）",
+  );
   ok(at(TRAY_STATE_LOCAL, "bind-key").enabled === true, "未绑定时「填写云端密钥」必须可点（否则用户无路可走）");
 
   // 开机自启：标题必须直接写现状（用户不该先点一下才知道现在是开还是关），

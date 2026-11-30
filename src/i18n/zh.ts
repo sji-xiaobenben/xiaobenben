@@ -723,6 +723,7 @@ export const zh: Dict = {
     verify: "校验哈希链",
     report: "导出诊断报告",
     update: "检查更新",
+    restart: "重新启动",
     autostart: (on) => `开机自启：${on ? "已开" : "已关"}`,
     exit: "退出",
     tipCloud: (org) => `小本本 · 云端模式 · ${org}`,

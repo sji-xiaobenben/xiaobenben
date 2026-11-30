@@ -115,6 +115,38 @@ async function main() {
   // 装完第一次启动靠 --open 要画面，同样不能被补成安静
   const a6 = detachedServeArgs(["serve", "--open"]);
   ok(JSON.stringify(a6) === JSON.stringify(["serve", "--open"]), `--open 保留且不补 --no-open：${JSON.stringify(a6)}`);
+  // 重启交接：`--handover` 是**新进程之所以能等旧进程让出端口**的唯一依据，丢了这个参数，
+  // 新进程会直接 bind 失败退出 —— 用户看到的是「点了重新启动，服务没了」。
+  // 同时它必须被补成安静（用户此刻正坐着用服务，重启不该再弹一个新标签页）。
+  const a7 = detachedServeArgs(["serve", "--handover"]);
+  ok(
+    JSON.stringify(a7) === JSON.stringify(["serve", "--handover", "--no-open"]),
+    `--handover 必须保留，且补 --no-open：${JSON.stringify(a7)}`,
+  );
+
+  // ── 1d. waitPortFree：重启交接的核心前提（真起一个监听端口来验）──
+  // 没有它，「先起新人再走人」的重启就是赌 sleep 够长；赌输一次，用户的服务就成了一具尸体。
+  {
+    const { createServer } = await import("node:net");
+    const { waitPortFree } = await import("../src/autostart");
+    const port = 18800 + Math.floor(Math.random() * 500);
+    const srv = createServer();
+    await new Promise<void>((r) => srv.listen(port, "127.0.0.1", () => r()));
+    const whileBusy = await waitPortFree(port, 700);
+    ok(whileBusy === false, "端口被占时 waitPortFree 返 false（否则新进程硬起会 EADDRINUSE）");
+    await new Promise<void>((r) => srv.close(() => r()));
+    const afterFree = await waitPortFree(port, 3000);
+    ok(afterFree === true, "端口释放后 waitPortFree 返 true（正常交接）");
+  }
+
+  // ── 1e. isPidAlive：旧进程敢不敢"走人"的唯一依据 ──────────────
+  // `spawn()` 成功只说明进程被创建；参数错 / 库损坏会在最初几百毫秒退出。
+  // 旧进程必须先确认新人没死 —— 判反了，「重启」就变成「关停」。
+  {
+    const { isPidAlive } = await import("../src/autostart");
+    ok(isPidAlive(process.pid) === true, "自己的 pid 判为活着（否则每次重启都会被自己拦下）");
+    ok(isPidAlive(999_999) === false, "不存在的 pid 判为已死（否则新人崩了旧人也照走，服务直接消失）");
+  }
 
   // ── 1c. 纯函数：desktop Exec 的引号不是 shell 的引号 ──────────
   // 照 shell 直觉写在这里会静默失效（找不到程序，也没有任何报错）

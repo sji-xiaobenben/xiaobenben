@@ -789,6 +789,11 @@ details summary::marker{color:var(--tx3)}
 .pager .jump input:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px var(--ring)}
 .overlay{display:none;position:fixed;inset:0;background:rgba(17,17,17,.42);align-items:center;justify-content:center;padding:24px;z-index:50}
 .overlay.on{display:flex}
+/* 「更改位置」弹窗：这是全页唯一要求用户离开 GUI 的操作，所以命令要能被整段选中复制 */
+.mvwhy{font-size:13px;color:var(--tx2);line-height:1.7;margin-bottom:6px}
+.mvstep{font-size:12.5px;color:var(--tx3);margin:14px 0 5px}
+.mvcmd{margin:0;padding:9px 11px;background:var(--chip);border:1px solid var(--line2);border-radius:var(--rad);font-family:var(--mono);font-size:12.5px;white-space:pre-wrap;word-break:break-all;user-select:all;line-height:1.6}
+.mvhint{font-size:12px;color:var(--tx3);margin-top:14px;line-height:1.65}
 .modal{background:var(--card);border:1px solid var(--line2);border-radius:14px;box-shadow:var(--sh2);width:100%;max-width:680px;max-height:86vh;overflow:auto;padding:22px}
 .modal h3{font-size:16px;font-weight:600;margin-bottom:10px}
 .modal .meta{padding-right:0}
@@ -938,6 +943,23 @@ textarea{width:100%;min-height:150px;padding:11px 13px;border:1px solid var(--li
       <button id="btnDel" class="dgr" onclick="delCur()">${a.html.btnDelete}</button>
       <button onclick="closeModal()">${a.html.btnCancel}</button>
       <button class="pri" onclick="saveEdit()">${a.html.btnSave}</button>
+    </div>
+  </div>
+</div>
+<div class="overlay" id="mv">
+  <div class="modal" style="max-width:560px">
+    <h3>${a.html.homeMoveTitle}</h3>
+    <div class="mvwhy">${a.html.homeMoveWhy}</div>
+    <div class="mvstep">${a.html.homeMoveStepStop}</div>
+    <pre class="mvcmd">xbb stop</pre>
+    <div class="mvstep">${a.html.homeMoveStepMove}</div>
+    <pre class="mvcmd">xbb home move "D:\\xbb-data"</pre>
+    <div class="mvstep">${a.html.homeMoveStepStart}</div>
+    <pre class="mvcmd">xbb start</pre>
+    <div class="mvhint">${a.html.homeMoveNoCmd}</div>
+    <div class="acts">
+      <button onclick="homeMoveClose()">${a.html.homeMoveClose}</button>
+      <button class="pri" onclick="homeMoveCopy()">${a.html.homeMoveCopy}</button>
     </div>
   </div>
 </div>
@@ -1117,6 +1139,7 @@ function homeRender(d){
     h += '<span class="csub warn">' + esc(T.homeMissing) + '</span>';
   }
   h += '<span class="sp"></span>';
+  h += '<button onclick="homeMoveOpen()">' + esc(T.homeMoveBtn) + '</button>';
   h += '<button onclick="homeReveal()">' + esc(T.homeReveal) + '</button>';
   h += '<details><summary>' + esc(T.homeDetails) + '</summary><div class="hgrid">'
     + '<span>' + esc(T.homeProgramDir) + '</span><span>' + esc(d.programDir) + '</span>'
@@ -1134,6 +1157,33 @@ function homeReveal(){
   fetch("/api/home/reveal", {method:"POST"}).then(function(r){return r.json();})
     .then(function(d){ if(!d || !d.ok) toast((d && d.error) || T.homeOpenFailed); })
     .catch(function(){ toast(T.homeOpenFailed); });
+}
+
+// 更改库位置：只解释、不代劳。
+// 这里刻意**不做在线搬家** —— 服务自己是那个占着库文件的进程，让它边跑边复制，
+// 复制出来的可能是半个库；而"先把自己停掉再回来收尾"要先杀进程再起进程，失败就是服务消失。
+// 所以给的是三步命令：用户在终端里跑，每一步的成败他都看得见。
+function homeMoveOpen(){ var el=document.getElementById("mv"); if(el) el.classList.add("on"); }
+function homeMoveClose(){ var el=document.getElementById("mv"); if(el) el.classList.remove("on"); }
+function homeMoveCopy(){
+  // 命令的**唯一真源在 DOM**（上面那几个 pre），不从 JS 再抄一遍 ——
+  // 抄一遍就多一处要改，而且模板字符串里的反斜杠要转义四次，最容易错的就是它。
+  var nodes = document.querySelectorAll(".mvcmd");
+  var parts = [];
+  for(var i=0;i<nodes.length;i++) parts.push(nodes[i].textContent);
+  // 反斜杠必须双写：这段 JS 长在模板字面量里，单写会被模板先吃掉（check-admin-html 拦这个）
+  var text = parts.join("\\n");
+  var fallback = function(){
+    // 剪贴板 API 不可用时（非 secure context / 老浏览器）退回选中，用户手按 Ctrl+C
+    var r = document.createRange();
+    r.selectNodeContents(nodes[0]);
+    var s = window.getSelection();
+    s.removeAllRanges(); s.addRange(r);
+    toast(T.homeMoveCopied);
+  };
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(function(){ toast(T.homeMoveCopied); }).catch(fallback);
+  } else fallback();
 }
 
 function loadLedger(){

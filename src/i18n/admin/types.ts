@@ -86,6 +86,26 @@ export interface AdminJsDict {
   homeNotDownloaded: string;
   homeMoveHint: string;
   homeOpenFailed: string;
+  /**
+   * 「更改位置」——常驻主行上的入口。
+   *
+   * 为什么必须放在主行、不能只写在详情折叠里：这条路径**真的要开终端**，是目前唯一
+   * 让用户离开 GUI 的操作；藏在折叠里等于没有（实测客户把库放在 C 盘、翻了管理页
+   * 仍以为「没法改」）。所以按钮摆在明面上，点开就说清「为什么必须停服务」和
+   * 「复制什么」。
+   */
+  homeMoveBtn: string;
+  homeMoveTitle: string;
+  homeMoveWhy: string;
+  /** 三步命令的说明（每行一句，与 code 块一一对应） */
+  homeMoveStepStop: string;
+  homeMoveStepMove: string;
+  homeMoveStepStart: string;
+  homeMoveCopy: string;
+  homeMoveCopied: string;
+  /** 找不到 xbb 命令时的退路 */
+  homeMoveNoCmd: string;
+  homeMoveClose: string;
 
   // ── 账本 ──
   ledgerNoteNoDb: string;
@@ -300,6 +320,21 @@ export interface AdminDict {
     purgeTypeWord: string;
     /** 右上角语言开关的 aria-label（屏幕阅读器念的那句） */
     langSwitchAria: string;
+    /**
+     * 「更改位置」弹窗（服务端拼进模板）。
+     *
+     * 与上面 `AdminJsDict` 里的同名项**必须分开**：那一份供内联脚本取（`T.homeMoveBtn`
+     * 这种），这一份供服务端模板 `${a.html.homeMoveTitle}` 用。同一个词写两遍不是冗余 ——
+     * 两个字典的消费端不同，合并会让"没被序列化"的那个字段在页面上变成 undefined。
+     */
+    homeMoveTitle: string;
+    homeMoveWhy: string;
+    homeMoveStepStop: string;
+    homeMoveStepMove: string;
+    homeMoveStepStart: string;
+    homeMoveCopy: string;
+    homeMoveNoCmd: string;
+    homeMoveClose: string;
   };
 
   /** 服务端 API 的错误与描述（页面拿到后原样显示） */

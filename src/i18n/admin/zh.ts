@@ -53,6 +53,16 @@ export const adminZh: AdminDict = {
     btnSave: "保存",
     purgeTypeWord: "清空全部记忆",
     langSwitchAria: "界面语言",
+    homeMoveTitle: "把记忆库移到别的盘",
+    homeMoveWhy:
+      "库里存着全部记忆，搬它必须在服务停止时做 —— 一边写一边复制，复制出来的可能是半个库。" +
+      "下面三条按顺序执行：第三条跑完服务就回来了，新位置会显示在这一行。",
+    homeMoveStepStop: "① 先停服务（托盘图标会消失，这是正常的）",
+    homeMoveStepMove: "② 搬到新位置（把 D:\\xbb-data 换成你要的目录）",
+    homeMoveStepStart: "③ 重新启动服务",
+    homeMoveCopy: "复制三条命令",
+    homeMoveNoCmd: "若终端提示找不到 xbb 命令，把每条命令开头的 xbb 换成 npx -y xiaobenben。",
+    homeMoveClose: "关闭",
   },
 
   api: {
@@ -138,9 +148,22 @@ export const adminZh: AdminDict = {
     homeConfigBody: "配置内容",
     homeNotDownloaded: "（尚未下载）",
     homeMoveHint:
-      '换盘走命令行：<code>xbb home move "D:\\xbb-data"</code>' +
+      '换盘走命令行（**先把服务停掉**，否则库被占用搬不动）：<code>xbb stop</code> → ' +
+      '<code>xbb home move "D:\\xbb-data"</code> → <code>xbb start</code>' +
       " —— 复制 → 校验（完整性 + 行数逐项比对）→ 才切配置；校验不过不切，原库不动。",
     homeOpenFailed: "打开失败",
+    homeMoveBtn: "更改位置",
+    homeMoveTitle: "把记忆库移到别的盘",
+    homeMoveWhy:
+      "库里存着全部记忆，搬它必须在服务停止时做 —— 一边写一边复制，复制出来的可能是半个库。" +
+      "下面三条按顺序执行：第三条跑完服务就回来了，新位置会显示在这一行。",
+    homeMoveStepStop: "① 先停服务（托盘图标会消失，这是正常的）",
+    homeMoveStepMove: "② 搬到新位置（把 D:\\xbb-data 换成你要的目录）",
+    homeMoveStepStart: "③ 重新启动服务",
+    homeMoveCopy: "复制三条命令",
+    homeMoveCopied: "已复制，粘贴到终端逐行执行",
+    homeMoveNoCmd: "若终端提示找不到 xbb 命令，把每条命令开头的 xbb 换成 npx -y xiaobenben。",
+    homeMoveClose: "关闭",
 
     ledgerNoteNoDb: "还没有库 —— 第一次写入时才会创建，这不是故障。",
     ledgerNoteUnreadable: "账本读不到（老库或缺字段），不影响正常使用。",

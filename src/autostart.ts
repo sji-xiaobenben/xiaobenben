@@ -799,6 +799,22 @@ export async function launchDetachedServe(rawArgs: string[]): Promise<never> {
   process.exit(0);
 }
 
+/**
+ * 「这个 pid 还活着吗」——只探测，不发信号（signal 0 就是空探）。
+ *
+ * 重启交接用它：`spawn()` 成功只说明进程被创建了，参数写错 / 库损坏 / 运行时崩
+ * 都会在最初几百毫秒里退出。旧进程必须先确认新人没死，才敢把自己撤掉 ——
+ * 否则「重启」就成了「关停」，而用户此刻正指望这个服务在。
+ */
+export function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function isServeAlive(): Promise<boolean> {
   try {
     const res = await fetch(HEALTHZ, { signal: AbortSignal.timeout(500) });
@@ -842,6 +858,25 @@ export function isPortListening(port: number = SERVE_PORT, timeoutMs = 400): Pro
       done(false);
     }
   });
+}
+
+/**
+ * 等端口从「有人监听」变成「没人监听」。**只服务于重启（handover）。**
+ *
+ * 旧进程 `process.exit` 之后，监听 socket 由内核释放，通常几十毫秒就没了 ——
+ * 但**不能假定**：新进程若抢先 bind，会 EADDRINUSE 直接退出，用户看到的就是
+ * 「点了重新启动，服务没了」。所以新进程必须自己等，而不是 sleep 赌一段足够长的时间。
+ *
+ * 返回 false = 超时（旧进程没退干净）⇒ 调用方**必须放弃启动并说清原因**，
+ * 绝不能硬起一个抢不到端口的服务。
+ */
+export async function waitPortFree(port: number = SERVE_PORT, timeoutMs = 20000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!(await isPortListening(port, 300))) return true;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return false;
 }
 
 /** 「确保服务在跑」的依赖注入点。全部可替换，这样启动流程本身能被单测覆盖。 */
