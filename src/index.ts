@@ -81,8 +81,16 @@ if (cmd === "serve") {
 
   const port = Number(process.env.PORT) || 17630; // PORT 仅冒烟覆盖用，默认固定 17630
   const headless = args.includes("--headless"); // CI/无显示环境
-  // 不自动开管理页。给「开机自启」用的（`--detach` 会自动带上）：登录时没人坐在那里等这个页面。
+  /**
+   * 管理页开不开，**唯一判定在 boot-open.ts**，这里只负责把三个输入交过去。
+   *
+   * · `--no-open`：调用方要求安静（如 `xbb start` 已用通知代替、脚本后台跑）
+   * · `--on-boot`：系统登录项把我们拉起来的 → 就绪后打开一次（受用户偏好 openOnBoot 约束）
+   * · `--open`：调用方明确要画面（"装完第一次启动"）→ 连偏好也不看，就是打开
+   */
   const noOpen = args.includes("--no-open");
+  const onBoot = args.includes("--on-boot");
+  const forceOpen = args.includes("--open");
   // 库不在预期位置就**别起服务**：起一个没有库的服务，等于给用户一个"一切正常"的假象。
   // 报错文案由 home.ts 统一生成（含排查命令），这里只保证它在控制台和 serve.log 里都看得见。
   let store: PersonalStore;
@@ -160,7 +168,17 @@ if (cmd === "serve") {
   if (!headless) {
     const url = `http://127.0.0.1:${port}/ui`;
     const cloudUrl = `${url}#cloud`; // 管理页的云端区块锚点：托盘里没法输入文本，只能把人送过去
-    if (!noOpen) openInBrowser(url); // 管理窗口必须可见（产品纪律）；后台常驻则不带这个副作用
+    const { claimFirstBoot, readOpenOnBootPref, shouldOpenAdminPage } = await import("./boot-open");
+    // 认领放在判定之前：`claimFirstBoot` 自己会写下标记，所以"第一次"这个身份
+    // 只可能被认领一次 —— 后面无论走哪个分支都不会再被当成新装的。
+    const firstBoot = claimFirstBoot();
+    if (shouldOpenAdminPage({ noOpen, onBoot, openOnBoot: forceOpen ? "on" : readOpenOnBootPref() })) {
+      // 无论哪种起因都留一行：后台常驻没有控制台，"到底开没开、为什么开"只能靠 serve.log。
+      const why = firstBoot ? "安装完成" : onBoot ? "开机自启" : forceOpen ? "按调用方要求" : "前台启动";
+      console.log(`[xbb] ${why} · 管理页已打开：${url}`);
+      openInBrowser(url);
+    }
+    if (firstBoot) console.log(`[xbb] 已记下首次启动时间（config.json → firstBootAt），以后不再当作新装`);
 
     /**
      * 开机自启的**默认态**：装好、跑一次就生效，不需要用户先敲 `xbb autostart on`。
@@ -386,8 +404,11 @@ if (cmd === "serve") {
   // 的另一半：不是记忆层无感，是**启动这一步本身无感**。
   const { ensureServeRunning, serveLogPath, SERVE_PORT } = await import("./autostart");
   const { showToast } = await import("./notify");
+  const { isFirstBoot } = await import("./boot-open");
   const P = dict().cmd.plain;
-  const r = await ensureServeRunning();
+  // 装完第一次启动 = 「安装成功」那一刻：让服务自己把管理页打开（`--open`）。
+  // 之后每次双击只发通知 —— 一个已经装好的程序不该每点一下就弹一个标签。
+  const r = await ensureServeRunning({ serveArgs: isFirstBoot() ? ["--open"] : ["--no-open"] });
   if (!r.healthy) {
     // 与裸调用共用同一套话术：这条命令和「双击图标」是同一件事的两个入口。
     // 仍然走 stderr —— 这条路径是「失败」，脚本里 `2>/dev/null` 应当能吞掉它。
@@ -1283,7 +1304,9 @@ if (cmd === "serve") {
   if (args.length === 0) {
     const { ensureServeRunning, SERVE_PORT } = await import("./autostart");
     const { showToast } = await import("./notify");
-    const r = await ensureServeRunning();
+    const { isFirstBoot } = await import("./boot-open");
+    // 与 `xbb start` 同一个口径：首次（安装完成）要画面，之后只要那条通知。
+    const r = await ensureServeRunning({ serveArgs: isFirstBoot() ? ["--open"] : ["--no-open"] });
     if (!r.healthy) {
       // 不健康时说"已启动"就是撒谎 —— 用户会去找一个永远不会出现的图标。
       console.log(P.serveNotReady(r.portBusy ? P.portBusy(SERVE_PORT) : P.seeLog));

@@ -78,22 +78,24 @@ const fakeShell = (code = 0, out = "") => () => ({ code, out });
 async function main() {
   // ── 1. 纯函数：命令行与各平台 argv ───────────────────────────
   const cmd = autostartCommand("C:\\Program Files\\x y\\xbb.exe");
-  ok(cmd === '"C:\\Program Files\\x y\\xbb.exe" serve --detach', `路径带空格也要加引号：${cmd}`);
+  ok(cmd === '"C:\\Program Files\\x y\\xbb.exe" serve --detach --on-boot', `路径带空格也要加引号：${cmd}`);
   ok(cmd.includes("serve --detach"), "Windows 启动项指向 --detach（否则登录时挂一个黑窗口）");
+  ok(cmd.includes("--on-boot"), "启动项必须带 --on-boot（登录后就绪时打开管理页）");
 
   // macOS 刻意**不** detach：launchd 要能追踪真实 PID（理由见 src/autostart.ts 文件头）
   ok(
     JSON.stringify(startupArgv("darwin", "/Applications/xbb")) ===
-      JSON.stringify(["/Applications/xbb", "serve", "--no-open"]),
-    "macOS：launchd 直接托管，不 detach",
+      JSON.stringify(["/Applications/xbb", "serve", "--on-boot"]),
+    "macOS：launchd 直接托管，不 detach，但带 --on-boot",
   );
   ok(
     JSON.stringify(startupArgv("linux", "/usr/local/bin/xbb")) ===
-      JSON.stringify(["/usr/local/bin/xbb", "serve", "--detach"]),
+      JSON.stringify(["/usr/local/bin/xbb", "serve", "--detach", "--on-boot"]),
     "Linux：.desktop 收不了日志 ⇒ 走 --detach（自带日志重定向）",
   );
   ok(
-    JSON.stringify(startupArgv("win32", "C:\\xbb.exe")) === JSON.stringify(["C:\\xbb.exe", "serve", "--detach"]),
+    JSON.stringify(startupArgv("win32", "C:\\xbb.exe")) ===
+      JSON.stringify(["C:\\xbb.exe", "serve", "--detach", "--on-boot"]),
     "Windows：Run 键会被分配控制台窗口 ⇒ 走 --detach",
   );
 
@@ -107,6 +109,12 @@ async function main() {
   ok(JSON.stringify(a3) === JSON.stringify(["serve", "--no-open"]), `已带 --no-open 不重复追加：${JSON.stringify(a3)}`);
   const a4 = detachedServeArgs(["--detach"]);
   ok(JSON.stringify(a4) === JSON.stringify(["serve", "--no-open"]), `容忍不含首位的调用形态：${JSON.stringify(a4)}`);
+  // 登录自启唯独不能被补成安静：那正是要出画面的场景
+  const a5 = detachedServeArgs(["serve", "--detach", "--on-boot"]);
+  ok(JSON.stringify(a5) === JSON.stringify(["serve", "--on-boot"]), `--on-boot 保留且不补 --no-open：${JSON.stringify(a5)}`);
+  // 装完第一次启动靠 --open 要画面，同样不能被补成安静
+  const a6 = detachedServeArgs(["serve", "--open"]);
+  ok(JSON.stringify(a6) === JSON.stringify(["serve", "--open"]), `--open 保留且不补 --no-open：${JSON.stringify(a6)}`);
 
   // ── 1c. 纯函数：desktop Exec 的引号不是 shell 的引号 ──────────
   // 照 shell 直觉写在这里会静默失效（找不到程序，也没有任何报错）
@@ -140,6 +148,7 @@ async function main() {
   const macBack = readAutostart(macOpts);
   ok(macBack.supported && macBack.present && macBack.enabled, "macOS 回读：存在且启用");
   ok(macBack.exePath === macExe, "macOS 回读出的 exePath 与写入一致");
+  ok(macBack.opensOnBoot, "plist 的 ProgramArguments 带 --on-boot（登录后就绪时打开管理页）");
   ok(readFileSync(launchAgentPath(macOpts), "utf8").includes(macLog), "plist 里带日志路径（无窗口时唯一的证据）");
   ok(disableAutostart(macOpts).ok && !existsSync(launchAgentPath(macOpts)), "macOS 删除后文件确实消失");
   ok(!readAutostart(macOpts).present, "macOS 删除后回读为未设置");
@@ -217,6 +226,20 @@ async function main() {
   // 6b. 再跑一次：不该重复写（写操作会改 config.json 的 updatedAt，也会无谓地动系统状态）
   ok(ensureAutostartDefault(linOpts).action === "already", "已指向当前程序 ⇒ already，不重复写");
 
+  // 6b'. 老版本写的启动项（`serve --detach`，没有 --on-boot）：**必须改写**。
+  // 只比 exe 路径的话，已装用户永远升级不到"登录后打开管理页"——这条是本次改动的地基。
+  const lp0 = xdgAutostartPath(linOpts);
+  writeFileSync(lp0, readFileSync(lp0, "utf8").replace(" serve --detach --on-boot", " serve --detach"));
+  ok(!readAutostart(linOpts).opensOnBoot, "倒回老形态后回读为 opensOnBoot=false");
+  const ensLegacy = ensureAutostartDefault(linOpts);
+  ok(ensLegacy.action === "enabled" && ensLegacy.detail.includes("已更新"), `老形态 ⇒ 改写（${ensLegacy.action}）`);
+  ok(readAutostart(linOpts).opensOnBoot, "改写后启动项带回 --on-boot");
+
+  // 6b''. 但用户自己写的 `--no-open` 是他的意图，不擅自改回
+  writeFileSync(lp0, readFileSync(lp0, "utf8").replace("--on-boot", "--no-open"));
+  ok(readAutostart(linOpts).silent, "带 --no-open 回读为 silent=true");
+  ok(ensureAutostartDefault(linOpts).action === "already", "用户显式 --no-open ⇒ 视为已就位，不改写");
+
   // 6c. exe 换了位置（用户把程序挪走）：旧启动项指向一个不存在的路径，开机静默失败 —— 必须改写
   const moved = "/opt/new-place/xbb";
   const ens3 = ensureAutostartDefault({ ...linOpts, exePath: moved });
@@ -262,6 +285,21 @@ async function main() {
   });
   ok(parsed.present && parsed.command === '"C:\\Users\\a b\\.xiaobenben\\bin\\xbb.exe" serve --detach', "解析中文键名的 REG_SZ 回读");
   ok(parsed.exePath === "C:\\Users\\a b\\.xiaobenben\\bin\\xbb.exe", "Run 值里解析出 exePath（改写判断要靠它）");
+  ok(!parsed.opensOnBoot && !parsed.silent, "老形态的 Run 值：opensOnBoot=false、silent=false（⇒ 会被改写）");
+  const parsedNew = readAutostart({
+    platform: "win32",
+    valueName: "小本本服务",
+    run: fake(
+      '    \u5c0f\u672c\u672c\u670d\u52a1    REG_SZ    "C:\\xbb.exe" serve --detach --on-boot\r\n',
+    ),
+  });
+  ok(parsedNew.opensOnBoot, "新形态的 Run 值：opensOnBoot=true（⇒ already，不重复写）");
+  const parsedQuiet = readAutostart({
+    platform: "win32",
+    valueName: "小本本服务",
+    run: fake('    \u5c0f\u672c\u672c\u670d\u52a1    REG_SZ    "C:\\xbb.exe" serve --detach --no-open\r\n'),
+  });
+  ok(parsedQuiet.silent && !parsedQuiet.opensOnBoot, "用户自己写了 --no-open ⇒ silent=true（不改写）");
   ok(!readAutostart({ platform: "win32", valueName: "x", run: fake("错误: 系统找不到指定的注册表项或值。", 1) }).present, "reg 非零退出 ⇒ 视为未设置");
   const writeFail = writeAutostartEntry("x", { platform: "win32", valueName: SMOKE_VALUE, run: fake("拒绝访问", 1) });
   ok(!writeFail.ok && writeFail.message.includes("写入失败"), "写入被拒时如实报错（不静默）");

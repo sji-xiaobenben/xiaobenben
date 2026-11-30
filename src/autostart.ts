@@ -6,21 +6,28 @@
  *
  * ## 补的是什么缺口
  *
- * 此前只能**手写**一个启动项指向 `"xbb.exe" serve`，代价有两个，都是登录那一刻的噪音：
+ * 此前只能**手写**一个启动项指向 `"xbb.exe" serve`，代价是两个，都是登录那一刻的噪音：
  *  ① **带一个常驻控制台窗口**（控制台子系统程序由 Explorer 拉起就会分配控制台）；
- *  ② serve 启动时无条件 `openInBrowser()`，于是每次登录都**顺带弹一个管理页**。
- * 更糟的是这条手写项对用户完全不可见：没人知道它在哪、怎么关、关不关得掉。
+ *  ② 这条手写项对用户完全不可见：没人知道它在哪、怎么关、关不关得掉。
  *
  * 本模块把它产品化：`on` 写一条指向后台形态的启动项；后台形态（见 `startupArgv`）
- * 保证**登录后没有任何窗口**；`off` 清掉；不带参数回读现状。
+ * 保证**登录后没有任何控制台窗口**；`off` 清掉；不带参数回读现状。
+ *
+ * ## 登录后要不要开管理页：开（2026-11-30 起）
+ *
+ * 一度是"登录后一律静默"，理由是"没人坐在那儿等这个页面"。那句只说对了一半 ——
+ * 人确实不等，但**看不见的东西等于不存在**：后台跑得好好的用户，过几天就忘了自己装过。
+ * 现在登录自启带 `--on-boot`，服务就绪后打开一次管理页；不想看的用户可以把
+ * `config.json` 的 `openOnBoot` 设成 `off`（服务照起，只是不弹页），或直接 `autostart off`。
+ * 判定集中在 `boot-open.ts`，这里只负责把 `--on-boot` 写进启动项。
  *
  * ## 三平台口径（逐个都走系统**原生**的自启机制，不自造）
  *
  * | 平台 | 承载 | 位置 | argv |
  * |---|---|---|---|
- * | Windows | HKCU Run（免管理员） | `…\CurrentVersion\Run` → `小本本服务` | `serve --detach` |
- * | macOS | launchd LaunchAgent | `~/Library/LaunchAgents/net.xiaobenben.xbb.plist` | `serve --no-open` |
- * | Linux | XDG autostart | `${XDG_CONFIG_HOME:-~/.config}/autostart/xbb.desktop` | `serve --detach` |
+ * | Windows | HKCU Run（免管理员） | `…\CurrentVersion\Run` → `小本本服务` | `serve --detach --on-boot` |
+ * | macOS | launchd LaunchAgent | `~/Library/LaunchAgents/net.xiaobenben.xbb.plist` | `serve --on-boot` |
+ * | Linux | XDG autostart | `${XDG_CONFIG_HOME:-~/.config}/autostart/xbb.desktop` | `serve --detach --on-boot` |
  *
  * 两处**刻意的不对称**，都不是随手写的：
  *
@@ -152,19 +159,27 @@ export function xdgAutostartPath(o: AutostartOpts = {}): string {
   return join(base, "autostart", XDG_DESKTOP_FILE);
 }
 
-/** 纯函数：Windows/Linux 启动项里的命令行。用引号包住路径 —— 用户名带空格时裸路径会被拆成两段。 */
+/**
+ * 纯函数：Windows/Linux 启动项里的命令行。用引号包住路径 —— 用户名带空格时裸路径会被拆成两段。
+ *
+ * `--on-boot` 是登录自启的**身份标记**：服务就绪后要主动把管理页亮出来（见
+ * `boot-open.ts`）。它不写在 `--detach` 里，因为 `--detach` 还有别的用法
+ * （脚本、CI、`xbb update` 的唤醒），那些都该安静。
+ */
 export function autostartCommand(exePath: string): string {
-  return `"${exePath}" serve --detach`;
+  return `"${exePath}" serve --detach --on-boot`;
 }
 
 /**
  * 纯函数：各平台真正的启动 argv（**形态差异的唯一定义处**，理由见文件头）。
  *
  * Windows 与 Linux 用 `--detach`（登录宿主会给控制台窗口 / 收不了日志），
- * macOS 交给 launchd 直接托管。
+ * macOS 交给 launchd 直接托管。三平台都带 `--on-boot`：登录后打开管理页。
  */
 export function startupArgv(platform: NodeJS.Platform, exePath: string): string[] {
-  return platform === "darwin" ? [exePath, "serve", "--no-open"] : [exePath, "serve", "--detach"];
+  return platform === "darwin"
+    ? [exePath, "serve", "--on-boot"]
+    : [exePath, "serve", "--detach", "--on-boot"];
 }
 
 export interface AutostartStatus {
@@ -179,10 +194,28 @@ export interface AutostartStatus {
   exePath: string | null;
   /** 人看的存放位置（三平台各不同，status 直接打印这一行） */
   location: string;
+  /**
+   * 启动项里带 `--on-boot`（登录后会把管理页打开）。
+   *
+   * 单独一个字段而不是去解析 `command`：macOS 的 `command` 是一句本地化人话，
+   * 拿它做字符串匹配必然随语言漂移 —— 「升级后行为没跟上」这类问题最难查。
+   */
+  opensOnBoot: boolean;
+  /** 启动项里带 `--no-open`（用户/脚本明确要安静）—— 有它就不算"陈旧形态"，不擅自改写 */
+  silent: boolean;
 }
 
 function emptyStatus(location: string, supported = true): AutostartStatus {
-  return { supported, present: false, enabled: false, command: null, exePath: null, location };
+  return {
+    supported,
+    present: false,
+    enabled: false,
+    command: null,
+    exePath: null,
+    location,
+    opensOnBoot: false,
+    silent: false,
+  };
 }
 
 /** 路径相等：去尾部分隔符，Windows 大小写不敏感（POSIX 敏感）。 */
@@ -223,6 +256,8 @@ function readRegistry(o: AutostartOpts): AutostartStatus {
     command,
     exePath: parseWindowsExe(command),
     location,
+    opensOnBoot: /\s--on-boot\b/.test(command),
+    silent: /\s--no-open\b/.test(command),
   };
 }
 
@@ -336,6 +371,9 @@ function readLaunchAgent(o: AutostartOpts): AutostartStatus {
     return emptyStatus(location);
   }
   const exe = parsePlistProgramArguments(xml);
+  // ProgramArguments 段单独摘出来扫：整份 XML 里还有 StandardOutPath 等字段，
+  // 拿整份去 grep 某个标志位是自找误判。
+  const argvBlock = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(xml)?.[1] ?? "";
   return {
     supported: true,
     present: true,
@@ -343,6 +381,8 @@ function readLaunchAgent(o: AutostartOpts): AutostartStatus {
     command: exe ? M().launchdHosted(exe) : null,
     exePath: exe,
     location,
+    opensOnBoot: /<string>--on-boot<\/string>/.test(argvBlock),
+    silent: /<string>--no-open<\/string>/.test(argvBlock),
   };
 }
 
@@ -422,7 +462,7 @@ export function xdgDesktopEntry(exePath: string): string {
     "Name=小本本",
     "Name[en]=Xiaobenben",
     "Comment=本地优先的 AI 记忆库（后台常驻服务）",
-    `Exec=${desktopExecQuote(exePath)} serve --detach`,
+    `Exec=${desktopExecQuote(exePath)} serve --detach --on-boot`,
     "Terminal=false",
     "NoDisplay=false",
     "Categories=Utility;",
@@ -479,6 +519,8 @@ function readXdg(o: AutostartOpts): AutostartStatus {
     command: exe ? `${exe} serve --detach` : null,
     exePath: exe,
     location,
+    opensOnBoot: /\s--on-boot\b/.test(exec),
+    silent: /\s--no-open\b/.test(exec),
   };
 }
 
@@ -638,7 +680,14 @@ export function ensureAutostartDefault(o: AutostartOpts = {}): EnsureResult {
     if (!st.supported) return { action: "unsupported", detail: autostartUnsupportedMessage(platform) };
 
     const exe = o.exePath ?? process.execPath;
-    if (st.present && st.enabled && st.exePath && samePath(st.exePath, exe, platform)) {
+    // ① 指向的程序就是当前这份，② 而且形态也是**当前版本**的形态。
+    //
+    // 第②条不是洁癖：argv 形态本身会随版本演进（老版本写 `serve --detach`，登录后一片
+    // 安静；现在要 `--on-boot` 才会打开管理页）。只比 exe 路径的话，**已装用户永远升级
+    // 不到新行为** —— 每一项跟"启动后长什么样"有关的改动都会卡在旧用户身上。
+    // 用户自己写了 `--no-open` 的，`silent` 为真，视为他的显式意图，不动。
+    const upToDateShape = st.opensOnBoot || st.silent;
+    if (st.present && st.enabled && st.exePath && samePath(st.exePath, exe, platform) && upToDateShape) {
       return { action: "already", detail: `已指向当前程序（${st.location}）` };
     }
     // 被桌面环境显式禁用（GNOME「启动应用程序」里关掉）⇒ 那是用户的开关，不越权改回
@@ -675,8 +724,17 @@ export function ensureAutostartDefault(o: AutostartOpts = {}): EnsureResult {
  */
 export function detachedServeArgs(rawArgs: string[]): string[] {
   const rest = (rawArgs[0] === "serve" ? rawArgs.slice(1) : rawArgs).filter((a) => a !== "--detach");
-  // 后台启动还弹浏览器是自相矛盾的：没人坐在那里等这个页面。
-  if (!rest.includes("--headless") && !rest.includes("--no-open")) rest.push("--no-open");
+  // 后台启动默认安静（脚本、CI、更新后的唤醒没人坐在那儿等页面）。
+  // 两个例外：`--on-boot`（系统登录项拉起，用户刚开电脑）与 `--open`（调用方明确要画面，
+  // 例如"装完第一次启动"）—— 这两份画面就是它们存在的全部理由。
+  if (
+    !rest.includes("--headless") &&
+    !rest.includes("--no-open") &&
+    !rest.includes("--on-boot") &&
+    !rest.includes("--open")
+  ) {
+    rest.push("--no-open");
+  }
   return ["serve", ...rest];
 }
 

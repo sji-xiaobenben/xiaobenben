@@ -67,7 +67,8 @@ You can also switch local ⇄ cloud from the tray icon, or in the admin window a
 
 Starts the local service, the tray icon and the admin window (default http://127.0.0.1:17630).
 
-  --detach     run in the background: no console window, no admin page (this is what autostart uses)
+  --detach     run in the background: no console window, no admin page
+  --on-boot    launched by the OS at login: open the admin page once ready (this is what autostart uses)
   --no-open    run in the foreground, but don't open the admin page
   --headless   no tray, no window (CI / machines without a display)
 
