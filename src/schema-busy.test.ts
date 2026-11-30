@@ -156,7 +156,7 @@ describe("initSchemaV2 的写锁行为", () => {
     expect(cost).toBeGreaterThan(150);
     db.close();
     await child.exited;
-  });
+  }, 20_000);
 
   test("别人长期持锁：抛 SchemaBusyError，且文案里有可执行的下一步", async () => {
     const p = freshPath("long");
@@ -188,7 +188,10 @@ describe("initSchemaV2 的写锁行为", () => {
     expect(msg).toContain("xbb stop");
     expect(msg).toContain("npx -y xiaobenben stop");
     delete process.env.XBB_SCHEMA_RETRIES;
-  });
+    // 显式超时：这条要真起一个子进程持锁 2.5 秒，Windows runner 上「建库 + 起进程 + 等退出」
+    // 本身就能吃掉 2 秒多，撞 5s 默认值时红的是 runner 慢而不是代码错（2026-11-30 实测 5001ms）。
+    // 同类教训：等待型测试永远别用默认超时 —— 撞线只会换来一次无意义的 rerun。
+  }, 20_000);
 
   test("正常路径：v5 老库升到目标版本，结构版本只升不降", async () => {
     const p = freshPath("plain");
