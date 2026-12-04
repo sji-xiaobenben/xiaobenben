@@ -55,8 +55,16 @@ async function makeV5(path: string): Promise<void> {
 /** 子进程持写锁 ms 毫秒后释放。必须跨进程：bun:sqlite 同步，同线程 sleep 会卡住自己。
  *  用一张临时探针表造写事务 —— 直接 INSERT memories 会撞一堆 NOT NULL 列，
  *  而「UPDATE 零行」不保证真的取到写锁。收尾用 ROLLBACK，库里不留痕迹。 */
-function holdLock(path: string, ms: number): ReturnType<typeof Bun.spawn> {
-  return Bun.spawn(
+/**
+ * 起一个子进程持有写锁 ms 毫秒。
+ *
+ * ⚠️ 必须**等子进程真的拿到锁**再返回，不能靠固定 sleep：Windows runner 上 bun 冷启动
+ * 偶尔超过 250ms，主进程就会在"根本没撞上锁"的前提下跑完，于是「确实等过锁」那条断言
+ * 变成一个与代码无关的假红（2026-12-04 CI 实测：Expected > 150, Received 62）。
+ * 子进程拿到锁之后打一行 locked，这里读到它才算数 —— 等不到就**明确报错**，不猜。
+ */
+async function holdLock(path: string, ms: number): Promise<ReturnType<typeof Bun.spawn>> {
+  const child = Bun.spawn(
     [
       "bun",
       "-e",
@@ -66,13 +74,30 @@ function holdLock(path: string, ms: number): ReturnType<typeof Bun.spawn> {
        d.exec("CREATE TABLE IF NOT EXISTS _lock_probe(x INTEGER)");
        d.exec("BEGIN IMMEDIATE");
        d.exec("INSERT INTO _lock_probe VALUES (1)");
+       console.log("locked");
        await Bun.sleep(${ms});
        d.exec("ROLLBACK");
        d.exec("DROP TABLE IF EXISTS _lock_probe");
        d.close();`,
     ],
-    { stdout: "ignore", stderr: "inherit" },
+    { stdout: "pipe", stderr: "inherit" },
   );
+  const stdout = child.stdout as ReadableStream<Uint8Array>;
+  const reader = stdout.getReader();
+  const decoder = new TextDecoder();
+  let out = "";
+  const deadline = Date.now() + 10_000;
+  while (!out.includes("locked") && Date.now() < deadline) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    out += decoder.decode(value, { stream: true });
+  }
+  reader.releaseLock();
+  if (!out.includes("locked")) {
+    child.kill();
+    throw new Error("持锁子进程没有报告 locked（多半没起来或没拿到锁）—— 这条测试失去前提，不能当作通过");
+  }
+  return child;
 }
 
 describe("根因证据：为什么迁移必须用立即事务", () => {
@@ -141,8 +166,8 @@ describe("initSchemaV2 的写锁行为", () => {
   test("别人短暂持锁：等它释放后照常升级到目标版本", async () => {
     const p = freshPath("short");
     await makeV5(p);
-    const child = holdLock(p, 600);
-    await Bun.sleep(250); // 等子进程真的拿到锁
+    // holdLock 读到子进程的 locked 才返回 —— 不靠 sleep 猜
+    const child = await holdLock(p, 600);
 
     const { initSchemaV2, schemaVersion, SCHEMA_TARGET_VERSION } = await import("./schema");
     const db = new Database(p);
@@ -164,8 +189,7 @@ describe("initSchemaV2 的写锁行为", () => {
     // 重试次数压到 1，避免测试白等十几秒；busy_timeout 也调小，只验证「放弃时怎么说」
     process.env.XBB_SCHEMA_RETRIES = "1";
     const { initSchemaV2 } = await import("./schema");
-    const child = holdLock(p, 2500);
-    await Bun.sleep(250);
+    const child = await holdLock(p, 2500);
 
     const db = new Database(p);
     db.exec("PRAGMA busy_timeout = 300");
