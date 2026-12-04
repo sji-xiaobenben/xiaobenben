@@ -38,7 +38,9 @@ const cmd = args[0] ?? "help";
  * 放在这里而不是各分支各写一遍：那样新增命令必漏，而且漏了不报错 ——
  * 只有别人真的去查帮助时才会炸，而那时他已经在执行了。
  */
-if (isHelpRequest(args)) {
+if (isHelpRequest(args) || (cmd === "help" && args.length > 1)) {
+  // `xbb home --help` 与 `xbb help home` 归一。后者以前落在总览里 —— helpTopic()
+  // 早就支持这种解析，只是入口没接上，于是两种写法给出两种结果。
   const t = helpTopic(args);
   console.log(helpText(t.cmd, t.sub));
   process.exit(0);
@@ -1391,6 +1393,21 @@ if (cmd === "serve") {
 
   console.error(c.unknownSub(sub));
   process.exit(2);
+} else if (cmd === "rules") {
+  // 只打印，不写任何文件 —— 各客户端的 AGENTS.md/CLAUDE.md/.mdc 属于用户自己的仓库，
+  // 引擎去改等于在每个项目里留指纹，而且同一份纪律存两处必然漂移（理由见 i18n/types.ts）。
+  const c = dict().cmd.rules;
+  const sub = args[1];
+  if (sub && sub !== "help" && !sub.startsWith("-")) {
+    console.error(c.unknownSub(sub));
+    process.exit(2);
+  }
+  if (sub === "help" || isHelpRequest(args)) {
+    console.log(helpText("rules"));
+    process.exit(0);
+  }
+  console.log(c.body);
+  process.exit(0);
 } else if (cmd === "stop") {
   // 没有这条命令时，`serve --detach` 在托盘没开的情况下只能去任务管理器里杀（2026-11-04 用户反馈）。
   const H = await import("./home");

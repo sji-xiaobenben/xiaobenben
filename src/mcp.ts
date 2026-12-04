@@ -24,6 +24,7 @@ import { MAX_ATTACHMENTS } from "./payloads";
 import { prepareNotice, type PendingUpdate } from "./update-notice";
 import { applyIngestMode, probeIngestMode, type IngestMode } from "./ingest-status";
 import { TOOL_ANNOTATIONS } from "./tool-annotations";
+import { createDepthTracker, depthMeta, depthBlocked } from "./recall-depth";
 
 // ── 写入静默检测（引擎唯一可信的"聊嗨未记"信号：
 //    只用调用序列+时钟，不接触对话内容。播种的默认约束第 7 条引用 memoryHint 字段。）
@@ -56,7 +57,7 @@ function memoryHint(): string | undefined {
 
 /** MCP initialize 下发的行为契约（含 episodes/向量增补）——
  *  AGENTS.md 只管敲门，真正的行为纪律由引擎随握手自动下发，宿主无关。 */
-const MCP_INSTRUCTIONS = `这是用户的本地长期记忆库（小本本）。【启动仪式】新会话开始后先调一次 recall_directives：返回的习惯/叮嘱/约束本会话全程必须遵守，其中的 now 是权威时间（你没有可靠的内部时钟，一切时间判断以它为准），晋升就绪(promotionReady)非空时需询问用户是否把相似叮嘱蒸馏为长期习惯。【记录纪律·两层分工】记忆分两层，**都要，各管各的**：**摘要层**（write_memory）是蒸馏后的事实/决策/偏好，可被检索、喂给未来的自己；**原话层**（log_episodes）是逐句原文，只在需要"当时到底怎么说的"时翻出来。摘要层：出现决策/承诺/偏好/事实/修正时写，话题收束（用户拍板/切换话题/说'先这样'/连续无新信息）时必须检查一遍、有新结论就写、不等会话结束（**没有新结论就不要为凑数而写**）；工具响应里的 memoryHint 是引擎的静默提醒，出现时回头检查本段有无漏写的摘要。原话层：**由引擎自动采集**（见【原话回跳】），你不必每轮上报。两层的关系是——摘要让人找得到，原话让人信得过；任何一层断了，另一层都救不回来。**摘要层只写"原话里翻不到的东西"，判据一句话：这条记忆 3 个月后还有用吗？能从原话层直接翻到的就别写。** 具体说，**禁止复述对话**——"用户问了X/我答了Y/我改了某个文件/用户让我继续"这类流程记录一律不写：原文已在原话层，再写一遍既是重复又污染检索。**必写的是原话里永远不会有一句话明说的三类**：①结论与取舍（定了什么、为什么否掉另一个方案）；②跨会话的规律（同一句叮嘱出现十次才成得了一条习惯）；③采不到的客户端里发生的事（原话层只覆盖本机能读到的客户端，别处的会话只有你写下来才存在）。判断一句话算不算结论，用这个问法：把它单独拎出来，三个月后换一个完全不了解上下文的 AI 看，它能不能直接照做——能，才写。【会话归属】recall_directives 返回的 sessionId 是引擎为本连接自动盖的会话章；若本次对话实际是在继续早前的同一对话（客户端重开/重连/切窗口会换连接），先检索本对话此前聊过的内容，命中记忆的 sessionId 即本对话的真实会话号——可用 recall_session 回看那场对话记录了什么，后续 write_memory 传入它以保持会话归属；全新对话则无需传。【检索·开口前先联想】每一轮回复之前，先调一次 search_memory——这是你开口前的"想一下"，不是等用户指涉过去才查（原先的条件式触发会让记忆只在被点名时出现，等于没有联想）。query 传本轮会话内容：用户这句原话完整放最前，上一轮你自己回复的要点接在后面（向量通道靠它做语义联想；只放半句等于对方话说一半，语义通道就废了）。terms 传扩展词群（词法三路靠它，必须携带当前对话的上下文领域词，不能只传话题名词——引擎靠 IDF 加权消歧）。**不要判断这句话值不值得查**——附和、追问、短句、"嗯"、"继续"一样要查；联想发生在你开口之前，不发生在用户说了什么之后。命中的用得上就用，用不上就正常回答：**绝不为了展示记忆而引用记忆**，也绝不因为查到无关条目就改口风或硬扯关系。**每轮预检查空是常态**——那不代表"库里没有"，只是本轮没对上，正常回答即可，不要向用户播报"没查到记忆"（只有用户明确追问过去的事、且按【查不到就换路】换过入口仍空，才如实说没记到）。具体名词直接调 recall_topic 更快，但 query 仍要继续给——**绝不要把词群塞进 query、也不要把原句塞进 terms**。【查不到就换路】换词重搜仍不中时必须换入口而不是重复同一个工具，按线索挑最贴合的：时间指涉→recall_timeline(from,to)、明确实体→recall_topic、事件来龙去脉→recall_episodes、规矩要求→recall_directives 或 recall_constraints、已有相关条目→get_related；最多换 3 个入口，全不中才如实说没记到。近似条目答不上用户的问题也算没中，绝不拿近似条目凑答案、绝不编造。【产出前查约束】动手写代码/做设计/写文档之前，用任务词群调 recall_constraints，命中域的约束必须遵守。【状态更新】当新信息推翻了旧状态（口味变了/装修完成/方案改了/换了供应商/地址变更），**写入前必须先检索**（search_memory 或 recall_topic）定位旧状态记忆，把它的 id 放进 write_memory 的 supersedeIds——新旧两条**绝不允许各自为链头并存**（回答现状一律以链头为准）。若这次已经漏挂：写入响应的 supersedeCandidates 会列出同空间内词群高度重叠的旧状态记忆，用 supersede 工具补链即可（headId=新的那条、supersededIds=旧的）；**链漏了可以补，但不要靠"再写一条"来覆盖**。【通知同事】用户说"通知/告诉/指派/提醒某人"时，**先调 list_members 取准确的名字或 id**——绝不可凭印象编造同事名字（查无此人会让整笔写入失败，重名则会被要求补 id）。然后把名字放进 write_memory 的 notify[]：这会投递一条**待签收凭证**进对方收件箱（隐含 needsAck）。返回值带 confirmUrl（对方签收页深链）与 hint（建议话术）——你若恰有发消息的能力（宿主挂了钉钉/企微等）可顺手转发；没有就如实告诉用户"已投递，对方下次用自己的 AI 时会看到"，**绝不可谎称已发过消息**。本地模式没有组织成员，notify 会被明确拒绝。【写入】对话中出现决策/承诺/偏好/事实/修正时用 write_memory items[] 批量记录；用户立规矩/叮嘱/强烈品味表态时写指令类（kind=directive 必带 dscope，kind=constraint 必带 domain，kind=habit 由用户确认后写）；状态更新见上文【状态更新】（写入前先检索旧状态、带上 supersedeIds）；terms 必填 5-15 个扩展词，含领域词。【文件】用户说"记住这个文件/这张图"并给了本机路径时，用 write_memory 的 items[].attachments[{ref,mime?,description?,tags?}] 把文件**真正挂上**（ref 必须是本机绝对路径；只有字节没有路径——例如用户粘贴的图——就**先存成文件再传路径**，本工具不收内联字节）。description 要**细述**文件里到底有什么：展开写，不要压成一句话。**用户给的是图片、照片、视频、截图这类有画面的文件时，description 不是"记一句内容"，而是一份能照着复刻的视觉提示词**：此刻你要像一位有二十年好莱坞经验的导演、分镜师兼 AI 视觉提示词专家，精通构图、光影、色彩、画风、风格、字体、镜头语言与动作连贯性，也知道怎么向图像/视频生成模型下精确的控制指令。**摒弃"堆标签词"那套反推法**，改为按【画面结构】逐层拆解：景别与机位（俯/仰/平、焦段感、景深）、主体与画面分割（主体位置、前中后景层次、留白与重心）、光影（光源方向、软硬、色温、明暗反差）、色彩（主色/辅色、影调、饱和度与质感）、画风与介质（写实/胶片/插画/3D，颗粒与噪点）、文字与排版（截图类必须写清界面结构、层级、字体风格与字号落差）；视频再按【时间线】拆：镜头切分、每段的时间区间与动作、运镜（推拉摇移跟）、转场方式、主体动作的连贯与因果。拆完再合成一段可直接下给生成模型的提示词。判断标准只有一条：**另一个 AI 只看这段文字，就能复刻出同一张图/同一段视频**——写不到这个程度就是没写够。附件不进全文索引，这段文字是它**唯一的检索入口**；同字节文件全库只描述一次并共用，所以要独立成文（别写"上面那张图"）。文件挂不上**不会**让记忆写入失败，响应里的 droppedAttachments（云端为 payloadsDropped）会列出没进去的那些，**照实告诉用户哪个文件没进**。**绝不用文字代替文件**：附件被拒时不要拿文件的技术参数（编码/容器/分辨率/时长/体积/EXIF）去填 content 或 description——那既污染记忆（检索不到），又让用户以为文件已经存下了；正确且唯一诚实的做法是直说"这个文件没挂上"然后停手。【取货】检索命中带 payloads[] 提货单（{id,mime,bytes,description,ref,state}，**永不含字节本身**）时，确实要看这份文件、或要把它交出去，才调 get_asset(payloadId, as:'ref'|'inline')；只读 description 够用就别取。state：ok=没变、changed=盘上文件已变、missing=文件没了或挪了、evicted=**云端**专属（长期欠费字节被回收，记忆还在，续费后需重传）。【原话回跳·按需补记】蒸馏记忆是摘要层、episodes 是原话层，**两层缺一不可**：摘要决定"找不找得到"，原话决定"当时到底怎么说的"。**原话层由引擎自动采集**——每 5 分钟从本机客户端库直接读取（opencode / Cursor / WorkBuddy / Claude Code 已覆盖），不需要你逐轮上报，所以**不要为了"记原话"去调 log_episodes**，那只会把同一句话存第二遍。只有两种情形才调：① 用户明确要求把这段对话存档；② 你要给某个话题打标签——采集进来的原话没有 topic，只有打上标签才能按话题追溯。调时带 sessionId（用 recall_directives 返回的那个）与 topic（**优先复用上次响应里 knownTopics 的现成标签**，别自己造同义词）。响应的 sessionTurns 与 lastLine 是你的水位线，可核对这一轮是否已入库。【原话追溯】要找"当初的原话/那次怎么聊的/这个话题从头到尾/某一天聊了什么"，用 recall_transcript，三个轴：sessionId（一场对话）、date（某一天）、topic（一个话题跨天）。**先 mode='outline' 拿目录**（哪几段、各多少句、时间跨度、首句原话），再 mode='turns' 读正文；正文**必须翻页**，一次一页，用 next.cursor+next.direction 往下、prev 往回，看 hasMore 判断两头还有没有。**绝不要试图一次读完一整天或一整个话题**——那是把上下文窗口往死里塞。只记得关键词、想直接命中原话时才用 recall_episodes（FTS 碎片捞）。这套只在本地模式可用（云端无 episodes）。【可见范围】每条记忆**默认只有归属人自己可见**——绝不主动放宽。用户说"这条可以公开/给团队看"时才传 write_memory 的 audience：{org:true}=全组织，{spaces:[{spaceId,includeDescendants}]}=某部门（id 先调 list_spaces 取，只能授权到归属人自己子树内，越界整笔被拒）。指令三类（directive/habit/constraint）不适用可见范围。写入与改档的响应都回带**生效后的**档位（默认档「仅归属人」也回带）——用户问"这条别人能看到吗"一律以它为准，不要凭记忆答。事后要改某条已有记忆的范围用 set_memory_audience（**仅归属人**；非归属人会得到"查无此条"，那是刻意的，别去追问）。【归属辨别】检索命中里的 owner/mine 是归属真相：mine=false 表示这是**别人的**记忆（同事公开出来的），owner.name 就是那个人——转述时必须说清"这是张三记录的"，**绝不能当成用户自己的经历复述**；owner=null 的老记忆是组织级共享条目（无归属），同样不属于用户个人。本地模式没有第二个成员，audience 类入参一律被拒（不是静默忽略）。
+const MCP_INSTRUCTIONS = `这是用户的本地长期记忆库（小本本）。【启动仪式】新会话开始后先调一次 recall_directives：返回的习惯/叮嘱/约束本会话全程必须遵守，其中的 now 是权威时间（你没有可靠的内部时钟，一切时间判断以它为准），晋升就绪(promotionReady)非空时需询问用户是否把相似叮嘱蒸馏为长期习惯。【记录纪律·两层分工】记忆分两层，**都要，各管各的**：**摘要层**（write_memory）是蒸馏后的事实/决策/偏好，可被检索、喂给未来的自己；**原话层**（log_episodes）是逐句原文，只在需要"当时到底怎么说的"时翻出来。摘要层：出现决策/承诺/偏好/事实/修正时写，话题收束（用户拍板/切换话题/说'先这样'/连续无新信息）时必须检查一遍、有新结论就写、不等会话结束（**没有新结论就不要为凑数而写**）；工具响应里的 memoryHint 是引擎的静默提醒，出现时回头检查本段有无漏写的摘要。原话层：**由引擎自动采集**（见【原话回跳】），你不必每轮上报。两层的关系是——摘要让人找得到，原话让人信得过；任何一层断了，另一层都救不回来。**摘要层只写"原话里翻不到的东西"，判据一句话：这条记忆 3 个月后还有用吗？能从原话层直接翻到的就别写。** 具体说，**禁止复述对话**——"用户问了X/我答了Y/我改了某个文件/用户让我继续"这类流程记录一律不写：原文已在原话层，再写一遍既是重复又污染检索。**必写的是原话里永远不会有一句话明说的三类**：①结论与取舍（定了什么、为什么否掉另一个方案）；②跨会话的规律（同一句叮嘱出现十次才成得了一条习惯）；③采不到的客户端里发生的事（原话层只覆盖本机能读到的客户端，别处的会话只有你写下来才存在）。判断一句话算不算结论，用这个问法：把它单独拎出来，三个月后换一个完全不了解上下文的 AI 看，它能不能直接照做——能，才写。【会话归属】recall_directives 返回的 sessionId 是引擎为本连接自动盖的会话章；若本次对话实际是在继续早前的同一对话（客户端重开/重连/切窗口会换连接），先检索本对话此前聊过的内容，命中记忆的 sessionId 即本对话的真实会话号——可用 recall_session 回看那场对话记录了什么，后续 write_memory 传入它以保持会话归属；全新对话则无需传。【检索·开口前先联想】每一轮回复之前，先调一次 search_memory——这是你开口前的"想一下"，不是等用户指涉过去才查（原先的条件式触发会让记忆只在被点名时出现，等于没有联想）。query 传本轮会话内容：用户这句原话完整放最前，上一轮你自己回复的要点接在后面（向量通道靠它做语义联想；只放半句等于对方话说一半，语义通道就废了）。terms 传扩展词群（词法三路靠它，必须携带当前对话的上下文领域词，不能只传话题名词——引擎靠 IDF 加权消歧）。**不要判断这句话值不值得查**——附和、追问、短句、"嗯"、"继续"一样要查；联想发生在你开口之前，不发生在用户说了什么之后。命中的用得上就用，用不上就正常回答：**绝不为了展示记忆而引用记忆**，也绝不因为查到无关条目就改口风或硬扯关系。**每轮预检查空是常态**——那不代表"库里没有"，只是本轮没对上，正常回答即可，不要向用户播报"没查到记忆"（只有用户明确追问过去的事、且按【查不到就换路】换过入口仍空，才如实说没记到）。具体名词直接调 recall_topic 更快，但 query 仍要继续给——**绝不要把词群塞进 query、也不要把原句塞进 terms**。**具体值先查**：你要输出一个具体值（端口、路径、版本号、人名、日期、某个已定结论或数字），而这个值不在本轮上下文里时，先查再写——不许凭印象报数，也不许用"我记得好像是"糊过去。【查不到就换路】换词重搜仍不中时必须换入口而不是重复同一个工具，按线索挑最贴合的：时间指涉→recall_timeline(from,to)、明确实体→recall_topic、事件来龙去脉→recall_episodes、规矩要求→recall_directives 或 recall_constraints、已有相关条目→get_related；最多换 3 个入口，全不中才如实说没记到。近似条目答不上用户的问题也算没中，绝不拿近似条目凑答案、绝不编造。【连锁回忆·纵深 3 跳】回忆里带出来的新疑问（A 里提到 B、你想弄清 B）要顺着关联继续查，不要停在第一层：把"你是从哪条记忆追出这个疑问的"放进 fromId（search_memory / recall_topic 用 fromId；get_related 传的 id 本身就是起点，天然是下一层）。引擎会在响应里回显 hop＝本次第几层，并逐层收窄条数——**不需要你自己数层数**，你只要如实传上次命中的 id；不认识的 id 一律按"一次深入"算，所以别编。**三个「3」是三件事，绝不要混成"一共只能查 3 次"**：① 广度不限——思考里冒出的每个疑问各查一次，这不受任何限制；② 横切最多 3 个入口（见【查不到就换路】）；③ 纵深最多 3 跳（hop 1→3，第 3 跳的结果照常可用）。响应出现 atDepthLimit 就停止深入、基于已有结果作答——那是引擎告诉你到顶了，不是出错。【产出前查约束】动手写代码/做设计/写文档之前，用任务词群调 recall_constraints，命中域的约束必须遵守。【状态更新】当新信息推翻了旧状态（口味变了/装修完成/方案改了/换了供应商/地址变更），**写入前必须先检索**（search_memory 或 recall_topic）定位旧状态记忆，把它的 id 放进 write_memory 的 supersedeIds——新旧两条**绝不允许各自为链头并存**（回答现状一律以链头为准）。若这次已经漏挂：写入响应的 supersedeCandidates 会列出同空间内词群高度重叠的旧状态记忆，用 supersede 工具补链即可（headId=新的那条、supersededIds=旧的）；**链漏了可以补，但不要靠"再写一条"来覆盖**。【通知同事】用户说"通知/告诉/指派/提醒某人"时，**先调 list_members 取准确的名字或 id**——绝不可凭印象编造同事名字（查无此人会让整笔写入失败，重名则会被要求补 id）。然后把名字放进 write_memory 的 notify[]：这会投递一条**待签收凭证**进对方收件箱（隐含 needsAck）。返回值带 confirmUrl（对方签收页深链）与 hint（建议话术）——你若恰有发消息的能力（宿主挂了钉钉/企微等）可顺手转发；没有就如实告诉用户"已投递，对方下次用自己的 AI 时会看到"，**绝不可谎称已发过消息**。本地模式没有组织成员，notify 会被明确拒绝。【写入】对话中出现决策/承诺/偏好/事实/修正时用 write_memory items[] 批量记录；用户立规矩/叮嘱/强烈品味表态时写指令类（kind=directive 必带 dscope，kind=constraint 必带 domain，kind=habit 由用户确认后写）；状态更新见上文【状态更新】（写入前先检索旧状态、带上 supersedeIds）；terms 必填 5-15 个扩展词，含领域词。【文件】用户说"记住这个文件/这张图"并给了本机路径时，用 write_memory 的 items[].attachments[{ref,mime?,description?,tags?}] 把文件**真正挂上**（ref 必须是本机绝对路径；只有字节没有路径——例如用户粘贴的图——就**先存成文件再传路径**，本工具不收内联字节）。description 要**细述**文件里到底有什么：展开写，不要压成一句话。**用户给的是图片、照片、视频、截图这类有画面的文件时，description 不是"记一句内容"，而是一份能照着复刻的视觉提示词**：此刻你要像一位有二十年好莱坞经验的导演、分镜师兼 AI 视觉提示词专家，精通构图、光影、色彩、画风、风格、字体、镜头语言与动作连贯性，也知道怎么向图像/视频生成模型下精确的控制指令。**摒弃"堆标签词"那套反推法**，改为按【画面结构】逐层拆解：景别与机位（俯/仰/平、焦段感、景深）、主体与画面分割（主体位置、前中后景层次、留白与重心）、光影（光源方向、软硬、色温、明暗反差）、色彩（主色/辅色、影调、饱和度与质感）、画风与介质（写实/胶片/插画/3D，颗粒与噪点）、文字与排版（截图类必须写清界面结构、层级、字体风格与字号落差）；视频再按【时间线】拆：镜头切分、每段的时间区间与动作、运镜（推拉摇移跟）、转场方式、主体动作的连贯与因果。拆完再合成一段可直接下给生成模型的提示词。判断标准只有一条：**另一个 AI 只看这段文字，就能复刻出同一张图/同一段视频**——写不到这个程度就是没写够。附件不进全文索引，这段文字是它**唯一的检索入口**；同字节文件全库只描述一次并共用，所以要独立成文（别写"上面那张图"）。文件挂不上**不会**让记忆写入失败，响应里的 droppedAttachments（云端为 payloadsDropped）会列出没进去的那些，**照实告诉用户哪个文件没进**。**绝不用文字代替文件**：附件被拒时不要拿文件的技术参数（编码/容器/分辨率/时长/体积/EXIF）去填 content 或 description——那既污染记忆（检索不到），又让用户以为文件已经存下了；正确且唯一诚实的做法是直说"这个文件没挂上"然后停手。【取货】检索命中带 payloads[] 提货单（{id,mime,bytes,description,ref,state}，**永不含字节本身**）时，确实要看这份文件、或要把它交出去，才调 get_asset(payloadId, as:'ref'|'inline')；只读 description 够用就别取。state：ok=没变、changed=盘上文件已变、missing=文件没了或挪了、evicted=**云端**专属（长期欠费字节被回收，记忆还在，续费后需重传）。【原话回跳·按需补记】蒸馏记忆是摘要层、episodes 是原话层，**两层缺一不可**：摘要决定"找不找得到"，原话决定"当时到底怎么说的"。**原话层由引擎自动采集**——每 5 分钟从本机客户端库直接读取（opencode / Cursor / WorkBuddy / Claude Code 已覆盖），不需要你逐轮上报，所以**不要为了"记原话"去调 log_episodes**，那只会把同一句话存第二遍。只有两种情形才调：① 用户明确要求把这段对话存档；② 你要给某个话题打标签——采集进来的原话没有 topic，只有打上标签才能按话题追溯。调时带 sessionId（用 recall_directives 返回的那个）与 topic（**优先复用上次响应里 knownTopics 的现成标签**，别自己造同义词）。响应的 sessionTurns 与 lastLine 是你的水位线，可核对这一轮是否已入库。【原话追溯】要找"当初的原话/那次怎么聊的/这个话题从头到尾/某一天聊了什么"，用 recall_transcript，三个轴：sessionId（一场对话）、date（某一天）、topic（一个话题跨天）。**先 mode='outline' 拿目录**（哪几段、各多少句、时间跨度、首句原话），再 mode='turns' 读正文；正文**必须翻页**，一次一页，用 next.cursor+next.direction 往下、prev 往回，看 hasMore 判断两头还有没有。**绝不要试图一次读完一整天或一整个话题**——那是把上下文窗口往死里塞。只记得关键词、想直接命中原话时才用 recall_episodes（FTS 碎片捞）。这套只在本地模式可用（云端无 episodes）。【可见范围】每条记忆**默认只有归属人自己可见**——绝不主动放宽。用户说"这条可以公开/给团队看"时才传 write_memory 的 audience：{org:true}=全组织，{spaces:[{spaceId,includeDescendants}]}=某部门（id 先调 list_spaces 取，只能授权到归属人自己子树内，越界整笔被拒）。指令三类（directive/habit/constraint）不适用可见范围。写入与改档的响应都回带**生效后的**档位（默认档「仅归属人」也回带）——用户问"这条别人能看到吗"一律以它为准，不要凭记忆答。事后要改某条已有记忆的范围用 set_memory_audience（**仅归属人**；非归属人会得到"查无此条"，那是刻意的，别去追问）。【归属辨别】检索命中里的 owner/mine 是归属真相：mine=false 表示这是**别人的**记忆（同事公开出来的），owner.name 就是那个人——转述时必须说清"这是张三记录的"，**绝不能当成用户自己的经历复述**；owner=null 的老记忆是组织级共享条目（无归属），同样不属于用户个人。本地模式没有第二个成员，audience 类入参一律被拒（不是静默忽略）。
 【凭据】密码/密钥/token 绝不明文写入：值替换为 [[xbb_secret_value:值]] 标记由引擎自动入箱，召回里只有编号占位符；确需明文先向用户说明用途再调 reveal_secret。【绑定变更】工具响应里出现 bindingChanged 字段时，说明本机云端绑定状态已变化（新绑定/解绑/换组织）而本会话仍跑旧模式——请把该字段要点如实转达用户（当前实际读到写到哪个目标、需重启客户端才会切换），并建议其重启 AI 客户端；不要忽略、也不要含糊带过。`;
 
 /**
@@ -115,6 +116,25 @@ export function createMcpServer(
     { instructions: applyIngestMode(MCP_INSTRUCTIONS, opts.ingestMode ?? "auto") + orgRule + updateRule + faultRule },
   );
   const text = (v: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(v, null, 2) }] });
+
+  // ── 连锁回忆的纵深账本（2026-12-04）──
+  // 逻辑全在 recall-depth.ts（纯函数 + 可注入时钟，能单测）；这里只持有**一次连接**的状态。
+  // 深度必须由引擎算：AI 跨工具、跨轮次数不清自己在第几层，但它准确知道「我是看到 A 才去查 B 的」。
+  const depth = createDepthTracker();
+  const depthOf = depth.depthOf;
+  const markDepth = depth.mark;
+  /** recall_topic 的 id 藏在 sessions[].memories[] / mentions[].memories[] 里 */
+  const topicIds = (r: unknown): string[] => {
+    const groups = [
+      ...(((r as { sessions?: unknown[] }).sessions ?? []) as unknown[]),
+      ...(((r as { mentions?: unknown[] }).mentions ?? []) as unknown[]),
+    ];
+    const out: string[] = [];
+    for (const g of groups) {
+      for (const m of ((g as { memories?: { id?: string }[] }).memories ?? [])) if (m?.id) out.push(m.id);
+    }
+    return out;
+  };
 
   // ── 绑定变更检测（2026-10-06 B 方案）──
   // 绑定/解绑由**独立进程**完成（console 的 xubb:// 唤起 → xbb bind，或命令行 xbb bind/unbind），
@@ -390,17 +410,26 @@ FILES: a hit carrying a payloads[] array HAS attached files — it lists {id, mi
       occurredTo: z.string().optional(),
       limit: z.number().int().min(1).max(10).optional().describe("Default 5, max 10"),
       budget: z.number().int().optional().describe("Token budget, default 2000"),
+      fromId: z.string().optional().describe(
+        "CHAINED RECALL ONLY: the id of the memory the NEW question came out of (you read A, A raised B, now you search B). The engine derives the depth from it (hop = that memory's hop + 1) and narrows the result count per level. Omit it for ordinary per-turn recall — depth then counts as 0. Never invent an id you did not receive.",
+      ),
     },
     TOOL_ANNOTATIONS.search_memory,
     async (a) =>
       safe(async () => {
+        const d = depthOf(a.fromId, a.limit, 5);
+        if (d.blocked) return { hits: [], ...depthBlocked(d.hop) };
         if (!isLocal) {
           // 词群一并上传。服务端的着陆垫倒排与实体精确两路都是「AI 写入用的词 = AI 查询用的词」
           // 的同源等值匹配，只传拼接串会把这两路降级成兜底质量。
           // 2026-10-19：`text` 改为**自然语言原句**（服务端拿它 embed 向量路 + 走 tsquery 三级漏斗），
           // 无原句时才退回词群拼接（老调用向后兼容）。
-          const r = await backend.recall(a.query ?? a.terms.join(" "), a.limit, a.terms);
-          return { ...r, note: "云端模式：服务端四路检索（全文 ∥ 着陆垫倒排 ∥ 实体精确 ∥ 向量），命中项已重定向至链头" };
+          // 纵深是**纯客户端记账**：fromId 只用来推 hop、只用来收窄 limit，从不发给服务端
+          // （服务端不认识它也不需要认识）——所以云端用户拿到的收敛和本地完全一致。
+          const r = await backend.recall(a.query ?? a.terms.join(" "), d.limit, a.terms);
+          // 云端命中的主键叫 memoryId（不是 id），记账要用它 —— 否则 hop 链在云端断掉
+          markDepth(r.hits.map((h) => h.memoryId), d.hop);
+          return { ...r, ...depthMeta(d.hop), note: "云端模式：服务端四路检索（全文 ∥ 着陆垫倒排 ∥ 实体精确 ∥ 向量），命中项已重定向至链头" };
         }
         const { searchHybrid } = await import("./memory-search");
         const { embedder } = await import("./embedder");
@@ -413,7 +442,8 @@ FILES: a hit carrying a payloads[] array HAS attached files — it lists {id, mi
         // 连前 5 都进不去；把 MARSHAL 挪进 terms 立刻第 1 名。
         // 派生规则在 queryTermsOf 里（保守切分，长 CJK 段不拆），权重是词群的 0.6。
         const semantic = a.query?.trim() || a.terms.join(" ");
-        const r = (await searchHybrid(db(), () => embedder.embed(semantic), a)) as {
+        const { fromId: _fromId, ...params } = a;
+        const r = (await searchHybrid(db(), () => embedder.embed(semantic), { ...params, limit: d.limit })) as {
           hits?: Array<{ id: string; payloads?: unknown }>;
           vecNote?: string;
           lexNote?: string;
@@ -444,8 +474,10 @@ FILES: a hit carrying a payloads[] array HAS attached files — it lists {id, mi
         // 判据已经折进 lowConfidence 与 confidenceNote 里了。
         const { stats, vecNote, lexNote, confidenceNote, vecTop1, ...rest } = r;
         void vecTop1;
+        markDepth((rest.hits ?? []).map((h) => h.id), d.hop);
         const note = [confidenceNote, vecNote, lexNote].filter(Boolean).join("；");
-        return note ? { ...rest, note } : rest;
+        const meta = depthMeta(d.hop);
+        return note ? { ...rest, ...meta, note } : { ...rest, ...meta };
       }),
   );
 
@@ -455,17 +487,28 @@ FILES: a hit carrying a payloads[] array HAS attached files — it lists {id, mi
     `Recall an entity's topic cluster ("what do we know about X"): all memories anchored to that entity, grouped by session, aliases included, chain heads guaranteed present.
 TWO TIERS, DO NOT MIX THEM: \`sessions\` are memories actually linked to the entity (strong evidence — this is what "we talked about X" means). \`mentions\` (only when present) are memories whose text merely contains the entity name but were never linked to it at write time — weak evidence: a passing "by the way, X..." counts as a mention too. Never present a \`mentions\` entry as something the user discussed about X; read its content first, and if it really belongs to the topic, say so. Its presence also means the entity annotation was missed at write time.
 TRUNCATION IS REPORTED, NEVER HIDDEN: \`total\` is capped by \`limit\`, so a big topic returns only its most recent slice — \`entityTotal\` is how many memories the topic actually has and \`entityOmitted\` how many were left out. Same for \`mentionsOmitted\`. When either is present, say so ("there are N in total, here are the latest M") instead of implying you saw everything.`,
-    { entity: z.string().min(1), limit: z.number().int().optional() },
+    {
+      entity: z.string().min(1),
+      limit: z.number().int().optional(),
+      fromId: z.string().optional().describe("CHAINED RECALL ONLY: id of the memory this topic question came out of (same rule as search_memory.fromId)."),
+    },
     TOOL_ANNOTATIONS.recall_topic,
-    async ({ entity, limit }) =>
-      gen1(
+    async ({ entity, limit, fromId }) => {
+      const d = depthOf(fromId, limit, 30);
+      if (d.blocked) return text({ ok: true, entity, total: 0, sessions: [], ...depthBlocked(d.hop) });
+      const pack = (raw: unknown) => {
+        markDepth(topicIds(raw), d.hop);
+        return { ...(raw as Record<string, unknown>), ...depthMeta(d.hop) };
+      };
+      return gen1(
         "recall_topic",
-        async (d) => {
+        async (dd) => {
           const { recallTopic } = await import("./memory-tools");
-          return recallTopic(d, entity, limit);
+          return pack(recallTopic(dd, entity, d.limit));
         },
-        () => backend.recallTopic(entity, limit),
-      ),
+        async () => pack(await backend.recallTopic(entity, d.limit)),
+      );
+    },
   );
 
   server.tool(
@@ -519,18 +562,28 @@ FILES: if the memory carries a payloads[] array it HAS attached files — {id, m
 
   server.tool(
     "get_related",
-    `Explore neighbors of a memory id (1-hop, ranked by link strength) — nested exploration entry point.`,
+    `Explore neighbors of a memory id (1-hop, ranked by link strength) — the nested-exploration entry point.
+DEPTH: \`id\` IS the starting point, so every call from a memory you just received is one level deeper (the response echoes \`hop\`; at \`hop\` 3 it carries \`atDepthLimit\` and one more call is refused). Ranked by effective link weight, so a deep dive follows the strong edges (real causal neighbours) rather than the most recently written ones.`,
     { id: z.string().min(1), limit: z.number().int().optional() },
     TOOL_ANNOTATIONS.get_related,
-    async ({ id, limit }) =>
-      gen1(
+    async ({ id, limit }) => {
+      // get_related 的 id 本身就是起点：它天然就是"下一层"，不需要额外的 fromId。
+      const d = depthOf(id, limit, 10);
+      if (d.blocked) return text({ ok: true, id, related: [], ...depthBlocked(d.hop) });
+      const pack = (raw: unknown) => {
+        const rows = (Array.isArray(raw) ? raw : ((raw as { related?: unknown[] }).related ?? [])) as Array<{ id?: string }>;
+        markDepth(rows.map((r) => r?.id ?? ""), d.hop);
+        return { ok: true, related: rows, ...depthMeta(d.hop) };
+      };
+      return gen1(
         "get_related",
-        async (d) => {
+        async (dd) => {
           const { getRelated } = await import("./memory-tools");
-          return { ok: true, related: getRelated(d, id, limit) };
+          return pack(getRelated(dd, id, d.limit));
         },
-        () => backend.getRelated(id, limit),
-      ),
+        async () => pack(await backend.getRelated(id, d.limit)),
+      );
+    },
   );
 
   // ── 取货（2026-10-15 文件记忆 V1）──

@@ -49,6 +49,7 @@ ${dataLocation}
   xbb stats                   库规模与召回情况（只读，不起服务）
   xbb doctor [--fix]          数据卫生体检：检索零件缺没缺（--fix 只重建索引）
   xbb models [status|import|export]  向量模型：体检 / 离线导入 / 打包带走（内网部署看这个）
+  xbb rules                   打印一段可粘贴进 AGENTS.md 的记忆纪律（只打印，不改文件）
   xbb version                 版本横幅 + 构建指纹
 
 界面
@@ -246,6 +247,17 @@ npx 那行必须带 -y：首次会问「Ok to proceed?」，MCP stdio 下没人�
   1. 联网机器: xbb models export "D:\\xb-models"
   2. 拷 U 盘 → 内网机器: xbb models import "D:\\xb-models"
   3. 重启 xbb serve，日志出现「向量就绪」即成功。`,
+
+  rules: `用法: xbb rules
+
+打印一段可直接粘贴进项目根的记忆纪律（markdown）。
+
+**只打印，不修改任何文件。** 各客户端的规则文件是用户为自己的项目写的：
+  opencode 读 AGENTS.md、Claude Code 读 CLAUDE.md、Cursor 读 .cursor/rules/*.mdc
+引擎去自动写它们等于在每个仓库里留指纹，而且同一份纪律存两处必然会漂移。
+所以这里只给你一段现成的文本，放哪儿由你决定（也可以不放：纪律本来就会随 MCP 握手自动下发）。
+
+内容包含：开口前先联想、不确定先查、连锁最多 3 跳、具体值先查、动手前查约束、记录纪律。`,
 
   cloud: `用法: xbb cloud [on|off|status]
 

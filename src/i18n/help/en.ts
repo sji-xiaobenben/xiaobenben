@@ -53,6 +53,7 @@ Collection & upkeep
   xbb stats                   database size and recall numbers (read-only, starts nothing)
   xbb doctor [--fix]          data hygiene check: are the retrieval parts all there (--fix rebuilds indexes only)
   xbb models [status|import|export]  Embedding model: check / import offline / carry out (air-gapped setups)
+  xbb rules                   Print memory rules you can paste into AGENTS.md (prints only, writes nothing)
   xbb version                 version banner + build fingerprint
 
 Interface
@@ -268,6 +269,19 @@ Standard air-gapped procedure:
   1. online machine: xbb models export "D:\\xb-models"
   2. copy over, then on the offline machine: xbb models import "D:\\xb-models"
   3. restart xbb serve and look for the vector-ready line in its log.`,
+
+  rules: `Usage: xbb rules
+
+Print a markdown block of memory rules you can paste into your project root.
+
+**Prints only — it never writes a file.** Each client's rule file belongs to the user's
+own project: opencode reads AGENTS.md, Claude Code reads CLAUDE.md, Cursor reads
+.cursor/rules/*.mdc. An engine that rewrites them leaves fingerprints in every repository,
+and the same rules kept in two places will drift. So this hands you the text and lets you
+decide where it goes (or nowhere: the rules are already sent with every MCP handshake).
+
+Covered: recall before speaking, look it up when unsure, chain recall capped at 3 hops,
+look up a concrete value before stating it, check constraints before producing, recording discipline.`,
 
   cloud: `Usage: xbb cloud [on|off|status]
 

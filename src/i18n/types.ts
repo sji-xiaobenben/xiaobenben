@@ -489,6 +489,22 @@ export interface Dict {
       };
     };
 
+    /**
+     * `xbb rules` —— 打印一段可直接粘贴进 AGENTS.md / CLAUDE.md 的记忆纪律。
+     *
+     * **只打印，不写任何文件。** 各客户端的规则文件是用户为自己的项目写的，
+     * 引擎去改等于在每个仓库里留指纹；同一份纪律存两处也必然漂移（官网曾写错
+     * "模型随安装包提供"就是这个病的另一种形态）。所以这里只给文本。
+     *
+     * `body` 是给 AI 读的内容，但它是用户**看见并主动复制**的东西，所以按「出现在屏幕上」
+     * 处理：跟随 lang 出中英两版。
+     */
+    rules: {
+      usage: string[];
+      body: string;
+      unknownSub: (sub: string) => string;
+    };
+
     stop: {
       none: string;
       found: (list: string, n: number) => string;

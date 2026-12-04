@@ -692,6 +692,33 @@ export const en: Dict = {
       },
     },
 
+    rules: {
+      usage: [
+        "Usage:",
+        "  xbb rules     Print memory rules you can paste into AGENTS.md / CLAUDE.md",
+        "",
+        "Prints only — no file is ever written. Where it goes is your call (or nowhere:",
+        "the rules are already delivered with every MCP handshake).",
+      ],
+      body: `## xiaobenben memory rules (for the AI working in this project)
+
+This project is connected to the user's local long-term memory library (xiaobenben, MCP tools prefixed xiaobenben).
+
+1. Recall before speaking: call search_memory once before EVERY reply. Put this turn's wording in \`query\` (the user's sentence first, the gist of your previous reply after it) and your expanded term cluster in \`terms\` (domain words included). Never skip it by judging the message too short or too trivial to be worth a lookup — agreement, follow-ups, "ok", "continue" all count.
+2. Look it up when unsure: whenever something is under-specified, undecided, never supplied by the user, or ambiguous — whether it came from the user, from you, or from a question that arose in your own reasoning — recall it first before continuing. If it was discussed before, that memory MUST be taken into account in this turn. This step is not optional.
+3. Chain recall is capped at 3 hops: when a recalled memory raises a new question, follow the links deeper — pass \`fromId\` (the id of the hit it came from) to search_memory / recall_topic; for get_related the \`id\` you pass IS the starting point. The response echoes \`hop\` (the depth, computed by the engine); when \`atDepthLimit\` appears, stop going deeper and answer from what you already have. Breadth is unlimited, cross-tool switching is capped at 3 entries, depth is capped at 3 hops — three different "3"s, not "3 lookups in total".
+4. Look up concrete values: before stating a port, path, version, person, date, decided conclusion or number that is NOT in this turn's context, look it up — never answer from memory-of-a-memory.
+5. Check constraints before producing: before writing code, designing, or writing a document, call recall_constraints with a task term cluster; constraints in a matched domain must be followed.
+6. Recording discipline: when a decision, commitment, preference, fact or correction appears, or the topic closes, write a summary with write_memory (never transcribe the dialogue). The verbatim layer is captured by the engine — do not report it every turn.
+
+Facts and conventions specific to THIS project go in the section below (xiaobenben does not cover them):
+
+## Project conventions
+<!-- add your stack, layout, release process, etc. here -->
+`,
+      unknownSub: (sub) => `xbb rules takes no subcommand: ${sub}`,
+    },
+
     stop: {
       none: "No xbb processes are running.",
       found: (list, n) => `Found ${n} xbb process${n === 1 ? "" : "es"}: ${list}`,

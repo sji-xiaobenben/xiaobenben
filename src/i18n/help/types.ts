@@ -58,6 +58,8 @@ export interface HelpDict {
   homeInit: string;
 
   models: string;
+  /** `xbb rules` —— 打印（不写盘）一段可粘贴进 AGENTS.md / CLAUDE.md 的记忆纪律 */
+  rules: string;
 
   cloud: string;
   bind: string;
