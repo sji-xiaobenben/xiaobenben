@@ -192,7 +192,7 @@ jobs:
           rm -f checks.txt
           echo "✓ 全部产物与清单逐条一致"
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.t.outputs.tag }}
           name: ${{ steps.t.outputs.tag }}
